@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Route, Switch, Link, useLocation, useParams, Router as WouterRouter } from 'wouter';
 import {
   Activity, ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, Box, Check, CheckCircle2, ClipboardList,
-  Clock3, Download, FileText, Filter, Flower2, HandCoins, MapPin, Navigation, Package, Phone, Plus, RefreshCw, Search, ShieldCheck,
-  Sprout, Truck, UtensilsCrossed, UserRound, Wallet, X
+  Clock3, Cloud, Copy, Database, Download, FileText, Filter, Flower2, HandCoins, History, KeyRound, MapPin, Navigation, Package, Phone, Plus, RefreshCw, Search, ShieldCheck,
+  Sprout, Truck, Upload, UtensilsCrossed, UserRound, Wallet, X
 } from 'lucide-react';
 import {
   QueryClient, QueryClientProvider, useQueryClient, DeliveryCargoType, DeliveryOrderStatus,
@@ -40,6 +40,12 @@ const statusText: Record<string, string> = { new: 'Новый', assigned: 'На�
 const statusClass = (s: string) => ['delivered'].includes(s) ? 'status-done' : ['in_transit','at_location','assigned'].includes(s) ? 'status-active' : ['no_answer','returned','cancelled'].includes(s) ? 'status-alert' : 'status-new';
 const fieldClass = 'field';
 const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+const flowerCompositionSizes = {
+  standard: { label: 'Стандартный букет (S/M)', weightKg: '2', volumeM3: '0.02' },
+  large: { label: 'Крупный букет или коробка (L)', weightKg: '4', volumeM3: '0.05' },
+  xl: { label: 'Большая корзина / Композиция (XL)', weightKg: '8', volumeM3: '0.12' },
+} as const;
+type FlowerCompositionSize = keyof typeof flowerCompositionSizes;
 const IconButton = ({ children, onClick, title }: { children: ReactNode; onClick?: () => void; title: string }) => <button type="button" aria-label={title} title={title} onClick={onClick} className="btn btn-outline" style={{padding:9}}>{children}</button>;
 const PageTitle = ({ kicker, title, detail, action }: { kicker: string; title: string; detail?: string; action?: ReactNode }) => <div className="flex items-end justify-between gap-4 mb-7"><div><div className="text-[10px] font-bold tracking-[.18em] uppercase text-[#72817d] mb-2">{kicker}</div><h1 className="display text-[34px] leading-tight font-extrabold m-0">{title}</h1>{detail && <p className="text-sm text-[#75817d] mt-2 mb-0">{detail}</p>}</div>{action}</div>;
 const SkeletonRows = () => <div className="space-y-3 p-5">{[1,2,3,4].map(i=><div key={i} className="flex gap-4 items-center"><div className="skeleton w-9 h-9 rounded-full"/><div className="flex-1 space-y-2"><div className="skeleton w-2/5"/><div className="skeleton w-3/5 h-3"/></div><div className="skeleton w-16"/></div>)}</div>;
@@ -59,7 +65,8 @@ function AppShell({ children, title = 'Операционная смена' }: {
     { href: '/courier', label: 'Мой маршрут', icon: Navigation, roles:['courier'] },
     { href: '/finance', label: 'Касса и смены', icon: Wallet, roles:['owner'] },
     { href: '/containers', label: 'Тара', icon: Box, roles:['owner','dispatcher'] },
-    { href: '/retention', label: 'Повторные', icon: RefreshCw, roles:['owner','dispatcher'] }
+    { href: '/retention', label: 'Повторные', icon: RefreshCw, roles:['owner','dispatcher'] },
+    { href: '/integrations', label: '1С и Склад', icon: Database, roles:['owner'] }
   ];
   const role = session.data?.user?.role;
   const visibleLinks = links.filter(item=>item.roles.includes(role??'dispatcher'));
@@ -87,10 +94,14 @@ function PublicPage() {
   const create = useCreateDeliveryPublicOrder();
   const [, setLocation] = useLocation();
   const [form,setForm] = useState({ customerName:'',customerPhone:'',district:'Центральный округ',address:'',cargoType:DeliveryCargoType.farm_box as CargoType,weightKg:'5',volumeM3:'0.04',express:false,floor:'1',elevator:true,timeWindow:'09:00–12:00',comment:'' });
+  const [flowerSize,setFlowerSize] = useState<FlowerCompositionSize>('standard');
   const [profileDetails,setProfileDetails] = useState<Record<string,string|number|boolean>>({
     subscriptionDays: 0, temperatureControlled: true, contactless: true, returnBag: true, giftMessage: '', manualCarry: false,
   });
-  const [calculatedProfile,setCalculatedProfile] = useState<string|null>(null);
+  const [estimateTotal,setEstimateTotal] = useState<number|null>(null);
+  const [estimateLoading,setEstimateLoading] = useState(true);
+  const [estimateError,setEstimateError] = useState(false);
+  const calcSequence = useRef(0);
   const [receipt,setReceipt] = useState<{number:string;tracking:string;total:number}|null>(null);
   const set = (k:string,v:string|boolean) => setForm(f=>({...f,[k]:v}));
   const setDetail = (k:string,v:string|number|boolean) => setProfileDetails(d=>({...d,[k]:v}));
@@ -100,13 +111,45 @@ function PublicPage() {
       cargoType: profileConfig.cargoTypes[0].value as CargoType,
       timeWindow: profileConfig.timeWindows[0],
       express: profile === 'flowers',
+      weightKg: profile === 'flowers' ? flowerCompositionSizes.standard.weightKg : '5',
+      volumeM3: profile === 'flowers' ? flowerCompositionSizes.standard.volumeM3 : '0.04',
     }));
+    setFlowerSize('standard');
     setProfileDetails({subscriptionDays: 0, giftMessage: '', manualCarry: false, temperatureControlled: false, contactless: false, returnBag: false});
   }, [profile, profileConfig]);
-  const estimate = calculatedProfile === profile ? calc.data : undefined;
   const districts = summary.data?.districts ?? tariffs.data?.map(t=>t.district) ?? ['Центральный округ','Ленинский округ','Октябрьский округ','Советский округ'];
   const submit = (e:FormEvent) => { e.preventDefault(); create.mutate({data:{...form,serviceProfile:profile,profileDetails,weightKg:Number(form.weightKg),volumeM3:Number(form.volumeM3),floor:Number(form.floor),scheduledAt:null}}, {onSuccess:r=>{setReceipt({number:r.orderNumber,tracking:r.trackingNumber,total:r.total});queryClient.invalidateQueries({queryKey:getGetDeliveryOrdersQueryKey()});queryClient.invalidateQueries({queryKey:getGetDeliveryDispatchQueryKey()});queryClient.invalidateQueries({queryKey:getGetDeliveryDashboardQueryKey()});}}); };
-  const runCalc = () => {setCalculatedProfile(profile);calc.mutate({data:{district:form.district,cargoType:form.cargoType,serviceProfile:profile,profileDetails,weightKg:Number(form.weightKg),express:form.express,floor:Number(form.floor),elevator:form.elevator}})};
+  const runCalc = useCallback(() => {
+    const sequence = ++calcSequence.current;
+    const requestProfile = profile;
+    setEstimateLoading(true);
+    setEstimateError(false);
+    setEstimateTotal(null);
+    calc.mutate({data:{district:form.district,cargoType:form.cargoType,serviceProfile:profile,profileDetails,weightKg:Number(form.weightKg),express:form.express,floor:Number(form.floor),elevator:form.elevator}}, {
+      onSuccess: result => {
+        if (sequence !== calcSequence.current) return;
+        setEstimateTotal(result.total);
+        setEstimateLoading(false);
+      },
+      onError: () => {
+        if (sequence !== calcSequence.current) return;
+        setEstimateError(true);
+        setEstimateLoading(false);
+      },
+    });
+  }, [calc.mutate, form, profile, profileDetails]);
+  useEffect(() => {
+    setEstimateTotal(null);
+    setEstimateError(false);
+    setEstimateLoading(true);
+    const timer = window.setTimeout(runCalc, 200);
+    return () => window.clearTimeout(timer);
+  }, [runCalc]);
+  const chooseFlowerSize = (size: FlowerCompositionSize) => {
+    const dimensions = flowerCompositionSizes[size];
+    setFlowerSize(size);
+    setForm(current => ({...current,weightKg:dimensions.weightKg,volumeM3:dimensions.volumeM3}));
+  };
   const timeWindows = profileConfig.timeWindows;
   if (receipt) return <div className="min-h-[100dvh] grid place-items-center p-5"><div className="card max-w-lg w-full p-8 text-center"><div className="w-14 h-14 rounded-full bg-[#e1eee7] text-[#267365] grid place-items-center mx-auto mb-4"><Check size={26}/></div><div className="text-xs uppercase tracking-[.15em] font-bold text-[#71817c]">Заявка принята</div><h1 className="display text-3xl font-extrabold">Заказ {receipt.number}</h1><p className="text-sm text-[#73817d]">Стоимость доставки {rub(receipt.total)}. Статус можно проверить по номеру ниже.</p><div className="mono bg-[#f1f1e9] rounded-lg p-3 mb-5">{receipt.tracking}</div><button className="btn btn-primary" onClick={()=>setLocation(`/track/${receipt.tracking}`)}>Отследить заказ <ArrowRight size={16}/></button></div></div>;
   return <div className="min-h-[100dvh] bg-[#f6f3eb]">
@@ -131,15 +174,15 @@ function PublicPage() {
       </div>
     </section>
     <section className="bg-[#e8e8dc] py-14 px-5 md:px-12"><div className="max-w-[1440px] mx-auto grid md:grid-cols-3 gap-7"><div><div className="text-[10px] font-bold uppercase tracking-[.18em] text-[#658078]">01 / Просто</div><h2 className="display text-2xl font-extrabold mt-3">Без звонков диспетчеру</h2><p className="text-sm text-[#667570] leading-relaxed">Укажите адрес, груз и удобное время. Итоговая сумма появится до отправки заявки.</p></div><div><div className="text-[10px] font-bold uppercase tracking-[.18em] text-[#658078]">02 / Надёжно</div><h2 className="display text-2xl font-extrabold mt-3">Видно, где заказ</h2><p className="text-sm text-[#667570] leading-relaxed">Статусы обновляются по ходу маршрута, а после вручения появится фото подтверждения.</p></div><div><div className="text-[10px] font-bold uppercase tracking-[.18em] text-[#658078]">03 / По-омски</div><h2 className="display text-2xl font-extrabold mt-3">Знаем каждый район</h2><p className="text-sm text-[#667570] leading-relaxed">Работаем по всему Омску и ближайшим населённым пунктам без скрытых надбавок.</p></div></div></section>
-    <section id="calculator" className="max-w-[1440px] mx-auto px-5 md:px-12 py-16"><div className="grid lg:grid-cols-[.7fr_1.3fr] gap-12"><div><div className="text-[10px] uppercase tracking-[.2em] font-bold" style={{color:profileConfig.primary}}>Расчёт за минуту</div><h2 className="display text-4xl font-extrabold mt-3">Посчитаем маршрут.</h2><p className="text-sm leading-relaxed text-[#6e7b75] max-w-sm mt-4">Выберите район и параметры заказа — тариф пересчитается для профиля «{profileConfig.shortTitle}».</p><div className="mt-8 card overflow-hidden"><img className="w-full h-48 object-cover" src={assetUrl(profileConfig.image)} alt={profileConfig.imageAlt} loading="lazy" decoding="async" width={1200} height={900}/><div className="p-4"><div className="font-bold text-sm">{profileConfig.shortTitle}</div><p className="text-xs text-[#748079] mb-0">{profileConfig.packaging} · доставка по Омску.</p></div></div><div className="card p-4 mt-4"><div className="flex items-center justify-between gap-2"><b className="text-sm">Тарифы по районам</b><span className="text-[10px] font-bold" style={{color:profileConfig.primary}}>{profileConfig.shortTitle}</span></div>{tariffs.data?.length?<div className="mt-3 divide-y divide-[#ebe7dd]">{tariffs.data.map(t=><div key={t.district} className="flex justify-between gap-3 py-2 text-xs"><span>{t.district}</span><b className="mono">{rub(t.basePrice)}</b></div>)}</div>:<p className="text-xs text-[#748079] mt-3 mb-0">Тарифная сетка загружается.</p>}</div></div>
-      <form onSubmit={submit} className="card p-5 md:p-7"><div className="rounded-xl p-4 mb-5" style={{background:`${profileConfig.accent}12`,borderLeft:`3px solid ${profileConfig.accent}`}}><div className="font-bold text-sm">{profileConfig.title}</div><div className="text-xs text-[#687773] mt-1">{profileConfig.description}</div></div>{profile==='meals'&&<div className="meal-slot-badge mb-5"><Clock3 size={20}/><span><b>Утренний слот</b><small>06:00–09:00 · доставка к началу дня</small></span></div>}<div className="grid sm:grid-cols-2 gap-4"><label><span className="label">Район доставки</span><select className={fieldClass} value={form.district} onChange={e=>set('district',e.target.value)}>{districts.map(d=><option key={d}>{d}</option>)}</select></label><label><span className="label">Что доставить</span><select className={fieldClass} value={form.cargoType} onChange={e=>set('cargoType',e.target.value)}>{profileConfig.cargoTypes.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select></label><label><span className="label">{profile==='cargo'?'Масса груза, кг':'Вес заказа, кг'}</span><input className={fieldClass} type="number" min="0" step=".1" value={form.weightKg} onChange={e=>set('weightKg',e.target.value)}/></label><label><span className="label">Объём, м³</span><input className={fieldClass} type="number" min="0" step=".01" value={form.volumeM3} onChange={e=>set('volumeM3',e.target.value)}/></label><label><span className="label">Этаж доставки</span><input className={fieldClass} type="number" min="1" value={form.floor} onChange={e=>{set('floor',e.target.value);setDetail('manualCarry',Number(e.target.value)>1&&!form.elevator)}}/></label><label><span className="label">Временной слот</span><select className={fieldClass} value={form.timeWindow} onChange={e=>{set('timeWindow',e.target.value);if(profile==='flowers')set('express',e.target.value===profileConfig.timeWindows[0])}}>{timeWindows.map(x=><option key={x}>{x}</option>)}</select></label></div>
+    <section id="calculator" className="max-w-[1440px] mx-auto px-5 md:px-12 py-16"><div className="grid lg:grid-cols-[.7fr_1.3fr] gap-12"><div><div className="text-[10px] uppercase tracking-[.2em] font-bold" style={{color:profileConfig.primary}}>Расчёт за минуту</div><h2 className="display text-4xl font-extrabold mt-3">Посчитаем маршрут.</h2><p className="text-sm leading-relaxed text-[#6e7b75] max-w-sm mt-4">Выберите район и параметры заказа — тариф пересчитается для профиля «{profileConfig.shortTitle}».</p><div className="mt-8 card overflow-hidden"><img className="w-full h-48 object-cover" src={assetUrl(profileConfig.bottomImage)} alt={profileConfig.bottomImageAlt} loading="lazy" decoding="async" width={960} height={720}/><div className="p-4"><div className="font-bold text-sm">{profileConfig.shortTitle}</div><p className="text-xs text-[#748079] mb-0">{profileConfig.packaging} · доставка по Омску.</p></div></div><div className="card p-4 mt-4"><div className="flex items-center justify-between gap-2"><b className="text-sm">Тарифы по районам</b><span className="text-[10px] font-bold" style={{color:profileConfig.primary}}>{profileConfig.shortTitle}</span></div>{tariffs.data?.length?<div className="mt-3 divide-y divide-[#ebe7dd]">{tariffs.data.map(t=><div key={t.district} className="flex justify-between gap-3 py-2 text-xs"><span>{t.district}</span><b className="mono">{rub(t.basePrice)}</b></div>)}</div>:<p className="text-xs text-[#748079] mt-3 mb-0">Тарифная сетка загружается.</p>}</div></div>
+        <form onSubmit={submit} className="card p-5 md:p-7"><div className="rounded-xl p-4 mb-5" style={{background:`${profileConfig.accent}12`,borderLeft:`3px solid ${profileConfig.accent}`}}><div className="font-bold text-sm">{profileConfig.title}</div><div className="text-xs text-[#687773] mt-1">{profileConfig.description}</div></div>{profile==='meals'&&<div className="meal-slot-badge mb-5"><Clock3 size={20}/><span><b>Утренний слот</b><small>06:00–09:00 · доставка к началу дня</small></span></div>}<div className="grid sm:grid-cols-2 gap-4"><label><span className="label">Район доставки</span><select className={fieldClass} value={form.district} onChange={e=>set('district',e.target.value)}>{districts.map(d=><option key={d}>{d}</option>)}</select></label><label><span className="label">Что доставить</span><select className={fieldClass} value={form.cargoType} onChange={e=>set('cargoType',e.target.value)}>{profileConfig.cargoTypes.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select></label>{profile==='flowers'?<label className="sm:col-span-2"><span className="label">Размер композиции</span><select className={fieldClass} value={flowerSize} onChange={e=>chooseFlowerSize(e.target.value as FlowerCompositionSize)}>{Object.entries(flowerCompositionSizes).map(([size,option])=><option key={size} value={size}>{option.label}</option>)}</select><span className="block text-xs text-[#7b8580] mt-1">Вес и объём курьер учтёт автоматически.</span></label>:<><label><span className="label">{profile==='cargo'?'Масса груза, кг':'Вес заказа, кг'}</span><input className={fieldClass} type="number" min="0" step=".1" value={form.weightKg} onChange={e=>set('weightKg',e.target.value)}/></label><label><span className="label">Объём, м³</span><input className={fieldClass} type="number" min="0" step=".01" value={form.volumeM3} onChange={e=>set('volumeM3',e.target.value)}/></label></>}<label><span className="label">Этаж доставки</span><input className={fieldClass} type="number" min="1" value={form.floor} onChange={e=>{set('floor',e.target.value);setDetail('manualCarry',Number(e.target.value)>1&&!form.elevator)}}/></label><label><span className="label">Временной слот</span><select className={fieldClass} value={form.timeWindow} onChange={e=>{set('timeWindow',e.target.value);if(profile==='flowers')set('express',e.target.value===profileConfig.timeWindows[0])}}>{timeWindows.map(x=><option key={x}>{x}</option>)}</select></label></div>
         {profile==='farm'&&<div className="grid sm:grid-cols-2 gap-3 mt-4 rounded-xl bg-[#f5f7f2] p-4"><label><span className="label">Регулярная доставка</span><select className={fieldClass} value={String(profileDetails.subscriptionDays)} onChange={e=>setDetail('subscriptionDays',Number(e.target.value))}><option value="0">Разовый заказ</option><option value="7">Каждые 7 дней</option><option value="14">Каждые 14 дней</option></select></label><div className="flex flex-col justify-center gap-3 text-xs"><label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(profileDetails.temperatureControlled)} onChange={e=>setDetail('temperatureControlled',e.target.checked)}/> Термобокс и контроль температуры</label><label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(profileDetails.contactless)} onChange={e=>setDetail('contactless',e.target.checked)}/> Бесконтактно до двери</label></div></div>}
         {profile==='meals'&&<div className="grid sm:grid-cols-2 gap-3 mt-4 rounded-xl bg-[#fff6ef] p-4"><label><span className="label">Подписка на рацион</span><select className={fieldClass} value={String(profileDetails.subscriptionDays)} onChange={e=>setDetail('subscriptionDays',Number(e.target.value))}><option value="0">Разовый заказ</option><option value="5">На 5 дней</option><option value="7">На 7 дней</option><option value="14">На 14 дней</option></select></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={Boolean(profileDetails.returnBag)} onChange={e=>setDetail('returnBag',e.target.checked)}/> Вернуть термосумку при следующем заказе</label><p className="sm:col-span-2 text-xs text-[#8a5b43] m-0">Для рационов доступны приоритетные утренние окна с 06:00 до 09:00.</p></div>}
         {profile==='flowers'&&<div className="mt-4 rounded-xl bg-[#fff2f4] p-4"><label><span className="label">Пожелание для открытки</span><textarea className={fieldClass} maxLength={300} rows={2} value={String(profileDetails.giftMessage)} onChange={e=>setDetail('giftMessage',e.target.value)} placeholder="Текст для получателя"/></label><p className="text-xs text-[#8f4759] mb-0 mt-2">Экспресс-доставка за 60 минут. Фото вручения обязательно.</p></div>}
         {profile==='cargo'&&<div className="mt-4 rounded-xl bg-[#f5f2eb] p-4"><div className="flex justify-between text-xs"><span>Загрузка Газели (оценка)</span><b>{Math.min(100,Math.round(Number(form.weightKg)/800*100))}% · {Number(form.volumeM3).toFixed(2)} м³</b></div><div className="h-2 rounded bg-[#e5ded0] mt-2 overflow-hidden"><div className="h-full rounded" style={{width:`${Math.min(100,Math.round(Number(form.weightKg)/800*100))}%`,background:profileConfig.accent}}/></div><label className="flex items-center gap-2 text-xs mt-3"><input type="checkbox" checked={!form.elevator} onChange={e=>{set('elevator',!e.target.checked);setDetail('manualCarry',e.target.checked&&Number(form.floor)>1)}}/> Нужен ручной подъём на этаж</label><p className="text-xs text-[#756d5b] mt-2 mb-0">ТТН можно распечатать из карточки заказа.</p></div>}
         <div className="flex flex-wrap gap-5 mt-4 text-sm">{profile==='farm'&&<label className="flex gap-2 items-center"><input type="checkbox" checked={form.express} onChange={e=>set('express',e.target.checked)}/> Приоритетная доставка</label>}{profile!=='cargo'&&<label className="flex gap-2 items-center"><input type="checkbox" checked={form.elevator} onChange={e=>{set('elevator',e.target.checked);setDetail('manualCarry',!e.target.checked&&Number(form.floor)>1)}}/> В здании есть лифт</label>}</div>
-        <div className="flex items-center justify-between gap-3 border-t border-[#e4e1d7] mt-5 pt-5"><div><div className="text-[10px] uppercase tracking-wider text-[#75817d]">Предварительно</div><div className="display text-2xl font-extrabold">{estimate ? rub(estimate.total) : '— ₽'}</div></div><button type="button" className="btn btn-soft" disabled={calc.isPending} onClick={runCalc}>{calc.isPending?'Считаем…':'Рассчитать'}</button></div>
-        {calc.isError && calculatedProfile === profile && <p className="text-sm text-red-700">Не получилось рассчитать. Проверьте параметры и повторите.</p>}
+        <div className="flex items-center justify-between gap-3 border-t border-[#e4e1d7] mt-5 pt-5"><div><div className="text-[10px] uppercase tracking-wider text-[#75817d]">Предварительно</div><div className="display text-2xl font-extrabold" aria-live="polite">{estimateLoading?'Считаем…':estimateTotal!==null?rub(estimateTotal):'— ₽'}</div></div><button type="button" className="btn btn-soft" disabled={calc.isPending} onClick={runCalc}>{calc.isPending?'Считаем…':'Рассчитать'}</button></div>
+        {estimateError && <p className="text-sm text-red-700">Не получилось рассчитать. Проверьте параметры и повторите.</p>}
         <div className="border-t border-[#e4e1d7] mt-5 pt-5"><div className="text-sm font-bold mb-4">Оформить заявку</div><div className="grid sm:grid-cols-2 gap-4"><label><span className="label">Ваше имя</span><input required minLength={2} className={fieldClass} value={form.customerName} onChange={e=>set('customerName',e.target.value)} placeholder="Например, Мария"/></label><label><span className="label">Телефон</span><input required className={fieldClass} type="tel" value={form.customerPhone} onChange={e=>set('customerPhone',e.target.value)} placeholder="+7 ___ ___-__-__"/></label><label className="sm:col-span-2"><span className="label">Адрес доставки</span><input required minLength={5} className={fieldClass} value={form.address} onChange={e=>set('address',e.target.value)} placeholder="Улица, дом, квартира"/></label></div><button className="btn btn-primary w-full mt-5" disabled={create.isPending}>{create.isPending?'Отправляем заявку…':'Заказать доставку'} <ArrowRight size={16}/></button>{create.isError&&<p className="text-sm text-red-700">Заявка не отправлена. Проверьте данные и попробуйте ещё раз.</p>}</div>
       </form>
     </div></section>
@@ -314,6 +357,191 @@ function ContainersPage() {
  <form className="card p-5 h-fit" onSubmit={submit}><div className="w-10 h-10 rounded-xl bg-[#e8eee6] text-[#456d63] grid place-items-center mb-4"><Box size={18}/></div><b>Записать движение</b><p className="text-xs text-[#7a867f]">Фиксация выдачи или возврата привязана к заказу.</p><label className="block mt-4"><span className="label">ID заказа</span><input required min="1" type="number" className={fieldClass} value={form.orderId} onChange={e=>setForm(f=>({...f,orderId:e.target.value}))}/></label><div className="grid grid-cols-2 gap-3 mt-3"><label><span className="label">Выдано</span><input min="0" type="number" className={fieldClass} value={form.issued} onChange={e=>setForm(f=>({...f,issued:e.target.value}))}/></label><label><span className="label">Возвращено</span><input min="0" type="number" className={fieldClass} value={form.returned} onChange={e=>setForm(f=>({...f,returned:e.target.value}))}/></label></div><label className="block mt-3"><span className="label">Комментарий</span><input className={fieldClass} value={form.note} onChange={e=>setForm(f=>({...f,note:e.target.value}))}/></label><button className="btn btn-primary w-full mt-4" disabled={movement.isPending}>{movement.isPending?'Сохраняем…':'Сохранить движение'}</button>{movement.isError&&<p className="text-xs text-red-700">Не удалось сохранить движение.</p>}</form></div></AppShell>;
 }
 
+type IntegrationSettingsState = {
+  autoSend: boolean;
+  syncStock: boolean;
+  moyskladTokenConfigured: boolean;
+  apiKeyConfigured: boolean;
+};
+type IntegrationLog = {
+  id: number;
+  system: string;
+  direction: string;
+  status: string;
+  details: string;
+  createdAt: string;
+};
+const INTEGRATION_API = '/api/omskdelivery/integration';
+async function integrationRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${INTEGRATION_API}${path}`, { credentials: 'include', ...init });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail ?? 'Не удалось выполнить операцию.');
+  return payload as T;
+}
+
+function IntegrationsPage() {
+  const [settings, setSettings] = useState<IntegrationSettingsState | null>(null);
+  const [logs, setLogs] = useState<IntegrationLog[]>([]);
+  const [period, setPeriod] = useState('7d');
+  const [selectedProfile, setSelectedProfile] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const apiEndpoint = `${window.location.origin}/api/omskdelivery/integration/1c/orders`;
+  const instruction = `Для загрузки заказов из CRM в 1С отправляйте GET-запрос на ${apiEndpoint}\nЗаголовок: X-API-Key: <секретный ключ>\nФормат ответа: JSON, поле orders содержит список заказов.`;
+
+  const refresh = async () => {
+    const [nextSettings, nextLogs] = await Promise.all([
+      integrationRequest<IntegrationSettingsState>('/settings'),
+      integrationRequest<IntegrationLog[]>('/logs'),
+    ]);
+    setSettings(nextSettings);
+    setLogs(nextLogs);
+  };
+  useEffect(() => {
+    refresh().catch((error: Error) => setNotice({ kind: 'error', text: error.message }))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const downloadFile = async (format: 'xml' | 'csv') => {
+    setBusy(format);
+    setNotice(null);
+    try {
+      const query = new URLSearchParams({ period });
+      if (selectedProfile) query.set('profile', selectedProfile);
+      const response = await fetch(`${INTEGRATION_API}/1c/orders.${format}?${query}`, { credentials: 'include' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail ?? 'Не удалось сформировать файл.');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = format === 'xml' ? 'omskdelivery-orders.xml' : 'omskdelivery-register.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+      await refresh();
+      setNotice({ kind: 'success', text: 'Файл сформирован и загружен.' });
+    } catch (error) {
+      setNotice({ kind: 'error', text: (error as Error).message });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveSettings = async (patch: Partial<Pick<IntegrationSettingsState, 'autoSend' | 'syncStock'>>) => {
+    if (!settings) return;
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    try {
+      const saved = await integrationRequest<IntegrationSettingsState>('/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoSend: next.autoSend, syncStock: next.syncStock }),
+      });
+      setSettings(saved);
+      setNotice({ kind: 'success', text: 'Настройки сохранены.' });
+    } catch (error) {
+      setSettings(settings);
+      setNotice({ kind: 'error', text: (error as Error).message });
+    }
+  };
+
+  const importFile = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedFile) return;
+    setBusy('import');
+    setNotice(null);
+    const form = new FormData();
+    form.append('file', selectedFile);
+    try {
+      const result = await integrationRequest<{ added: number; updated: number; total: number }>('/catalog/import', { method: 'POST', body: form });
+      setNotice({ kind: 'success', text: `Импорт завершён: добавлено ${result.added}, обновлено ${result.updated} позиций.` });
+      setSelectedFile(null);
+      await refresh();
+    } catch (error) {
+      setNotice({ kind: 'error', text: (error as Error).message });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const syncMoysklad = async () => {
+    setBusy('sync');
+    setNotice(null);
+    try {
+      const result = await integrationRequest<{ status: string; message: string }>('/moysklad/sync', { method: 'POST' });
+      setNotice({ kind: 'success', text: result.message });
+      await refresh();
+    } catch (error) {
+      setNotice({ kind: 'error', text: (error as Error).message });
+      await refresh().catch(() => undefined);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const generateKey = async () => {
+    setBusy('key');
+    setNotice(null);
+    try {
+      const result = await integrationRequest<{ apiKey: string }>('/1c/api-key', { method: 'POST' });
+      setApiKey(result.apiKey);
+      await refresh();
+      setNotice({ kind: 'success', text: 'Новый ключ создан. Скопируйте его сейчас: повторно показать ключ нельзя.' });
+    } catch (error) {
+      setNotice({ kind: 'error', text: (error as Error).message });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (loading) return <AppShell><SkeletonRows/></AppShell>;
+  return <AppShell title="Интеграции с учётом"><PageTitle kicker="Учёт и обмен данными" title="1С и Склад" detail="CommerceML, реестры для бухгалтерии и обмен с МойСклад."/>
+    {notice && <div role="status" className={`mb-5 rounded-xl p-4 text-sm ${notice.kind === 'error' ? 'bg-[#f8e4df] text-[#983e35]' : 'bg-[#e3eee7] text-[#28665c]'}`}>{notice.text}</div>}
+    <div className="grid xl:grid-cols-2 gap-5">
+      <section className="card p-5 md:p-6">
+        <div className="flex items-start gap-3"><div className="integration-icon"><FileText size={19}/></div><div><h2 className="m-0 text-base font-bold">Обмен с 1С:Предприятие</h2><p className="mt-1 mb-0 text-xs text-[#77847d]">Файлы выгрузки за выбранный период и направление.</p></div></div>
+        <div className="grid sm:grid-cols-2 gap-3 mt-5">
+          <label><span className="label">Период</span><select className={fieldClass} value={period} onChange={e=>setPeriod(e.target.value)}><option value="today">За сегодня</option><option value="7d">За 7 дней</option><option value="30d">За 30 дней</option></select></label>
+          <label><span className="label">Профиль доставки</span><select className={fieldClass} value={selectedProfile} onChange={e=>setSelectedProfile(e.target.value)}><option value="">Все профили</option>{Object.entries(SERVICE_PROFILES).map(([id,item])=><option value={id} key={id}>{item.shortTitle}</option>)}</select></label>
+        </div>
+        <div className="flex flex-wrap gap-2 mt-4"><button className="btn btn-primary" disabled={!!busy} onClick={()=>downloadFile('xml')}><Download size={15}/>{busy==='xml'?'Формируем…':'Выгрузить заказы в XML'}</button><button className="btn btn-outline" disabled={!!busy} onClick={()=>downloadFile('csv')}><Download size={15}/>{busy==='csv'?'Формируем…':'Реестр для Excel (CSV)'}</button></div>
+        <form onSubmit={importFile} className="border-t border-[#e9e6dd] mt-5 pt-5">
+          <div className="text-sm font-bold">Импорт товаров, остатков и цен</div><p className="text-xs text-[#77847d] mt-1">CSV или XML до 5 МБ. CSV: артикул, наименование, цена, остаток, единица.</p>
+          <div className="flex flex-col sm:flex-row gap-2 mt-3"><input className={`${fieldClass} text-xs`} type="file" accept=".csv,.xml,text/csv,application/xml,text/xml" onChange={e=>setSelectedFile(e.target.files?.[0]??null)}/><button className="btn btn-soft shrink-0" disabled={!selectedFile||!!busy}><Upload size={15}/>{busy==='import'?'Импортируем…':'Импортировать'}</button></div>
+        </form>
+      </section>
+
+      <section className="card p-5 md:p-6">
+        <div className="flex items-start gap-3"><div className="integration-icon"><Cloud size={19}/></div><div><h2 className="m-0 text-base font-bold">МойСклад · REST API</h2><p className="mt-1 mb-0 text-xs text-[#77847d]">{settings?.moyskladTokenConfigured?'Токен настроен на сервере.':'MOYSKLAD_TOKEN не задан: доступен демонстрационный режим.'}</p></div></div>
+        <div className="mt-5 space-y-3">
+          <label className="integration-toggle"><span><b>Передавать новые заказы автоматически</b><small>Сохраняет настройку интеграции</small></span><input type="checkbox" checked={settings?.autoSend??false} onChange={e=>saveSettings({autoSend:e.target.checked})}/></label>
+          <label className="integration-toggle"><span><b>Синхронизировать остатки и оборотную тару</b><small>Сохраняет настройку синхронизации склада</small></span><input type="checkbox" checked={settings?.syncStock??false} onChange={e=>saveSettings({syncStock:e.target.checked})}/></label>
+        </div>
+        <button className="btn btn-primary mt-5" disabled={!!busy} onClick={syncMoysklad}><RefreshCw size={15}/>{busy==='sync'?'Синхронизируем…':'Запустить синхронизацию сейчас'}</button>
+        <p className="text-[11px] text-[#77847d] mt-3 mb-0">Секретный токен не показывается и не хранится в настройках сайта; добавьте его в переменные окружения сервера.</p>
+      </section>
+
+      <section className="card p-5 md:p-6">
+        <div className="flex items-start gap-3"><div className="integration-icon"><KeyRound size={19}/></div><div><h2 className="m-0 text-base font-bold">Шлюз для 1С-программиста</h2><p className="mt-1 mb-0 text-xs text-[#77847d]">Защищённый JSON API для выгрузки заказов.</p></div></div>
+        <div className="mt-4 rounded-xl bg-[#f0f2eb] dark:bg-[#0b1220] p-3"><div className="text-[10px] text-[#75817d] mb-1">GET endpoint</div><code className="text-xs break-all">{apiEndpoint}</code></div>
+        <div className="flex flex-wrap gap-2 mt-3"><button className="btn btn-primary" onClick={generateKey} disabled={!!busy}><KeyRound size={15}/>{busy==='key'?'Создаём…':'Сгенерировать новый ключ'}</button><button className="btn btn-outline" onClick={()=>navigator.clipboard.writeText(instruction).then(()=>setNotice({kind:'success',text:'Инструкция скопирована.'})).catch(()=>setNotice({kind:'error',text:'Не удалось скопировать. Выделите текст и скопируйте вручную.'}))}><Copy size={15}/>Скопировать инструкцию</button></div>
+        {apiKey && <div className="mt-3 rounded-xl border border-[#d8d5ca] p-3"><b className="text-xs text-[#a34b38]">Показывается только сейчас. Сохраните ключ безопасно.</b><code className="block break-all mt-2 text-xs select-all">{apiKey}</code></div>}
+        <pre className="whitespace-pre-wrap text-[10px] leading-relaxed text-[#6d7975] mt-3 mb-0">{instruction}</pre>
+      </section>
+
+      <section className="card p-5 md:p-6">
+        <div className="flex items-start gap-3"><div className="integration-icon"><History size={19}/></div><div><h2 className="m-0 text-base font-bold">Журнал обмена</h2><p className="mt-1 mb-0 text-xs text-[#77847d]">Последние действия интеграций.</p></div></div>
+        {logs.length ? <div className="overflow-x-auto mt-4"><table className="w-full min-w-[610px] text-left"><thead className="text-[10px] uppercase tracking-wider text-[#77837c]"><tr>{['Дата и время','Система','Направление','Статус','Детали'].map(label=><th className="px-3 py-3" key={label}>{label}</th>)}</tr></thead><tbody>{logs.map(log=><tr key={log.id} className="border-t border-[#e9e6dd] text-[11px]"><td className="px-3 py-3 whitespace-nowrap">{new Date(log.createdAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td className="px-3 py-3 whitespace-nowrap">{log.system}</td><td className="px-3 py-3">{log.direction}</td><td className="px-3 py-3"><span className={`status ${log.status==='Ошибка'?'status-alert':log.status==='Демо-режим'?'status-new':'status-done'}`}>{log.status}</span></td><td className="px-3 py-3 min-w-[190px]">{log.details}</td></tr>)}</tbody></table></div> : <div className="mt-4 text-sm text-[#77847d]">Операций пока нет. Экспорт, импорт или синхронизация появятся в журнале.</div>}
+        <button className="btn btn-outline mt-3" onClick={()=>refresh().catch((error:Error)=>setNotice({kind:'error',text:error.message}))}><RefreshCw size={14}/>Обновить журнал</button>
+      </section>
+    </div>
+  </AppShell>;
+}
+
 function RetentionPage() {
  const q=useGetDeliveryRetention();const orders=useGetDeliveryOrders(undefined,{query:{queryKey:getGetDeliveryOrdersQueryKey()}});const repeat=useRepeatDeliveryOrder();const [filter,setFilter]=useState('');const filtered=q.data?.filter(x=>!filter||`${x.customerName} ${x.phone}`.toLowerCase().includes(filter.toLowerCase()))??[];
  if(q.isLoading)return <AppShell><SkeletonRows/></AppShell>;if(q.isError)return <AppShell><LoadError retry={()=>q.refetch()}/></AppShell>;
@@ -358,7 +586,7 @@ function Router() {
    <Route path="/" component={PublicPage}/><Route path="/login" component={LoginRedirect}/><Route path="/dashboard" component={()=><ProtectedPage roles={['owner','dispatcher']}><DashboardPage/></ProtectedPage>}/>
    <Route path="/dispatch" component={()=><ProtectedPage roles={['owner','dispatcher']}><DispatchPage/></ProtectedPage>}/><Route path="/orders" component={()=><ProtectedPage roles={['owner','dispatcher','courier']}><OrdersPage/></ProtectedPage>}/><Route path="/orders/:id" component={()=><ProtectedPage roles={['owner','dispatcher','courier']}><OrderDetailPage/></ProtectedPage>}/>
    <Route path="/courier" component={()=><ProtectedPage roles={['courier']}><CourierPage/></ProtectedPage>}/><Route path="/finance" component={()=><ProtectedPage roles={['owner']}><FinancePage/></ProtectedPage>}/><Route path="/containers" component={()=><ProtectedPage roles={['owner','dispatcher']}><ContainersPage/></ProtectedPage>}/>
-   <Route path="/retention" component={()=><ProtectedPage roles={['owner','dispatcher']}><RetentionPage/></ProtectedPage>}/><Route path="/track" component={TrackingPage}/><Route path="/track/:trackingNumber" component={TrackingPage}/><Route component={NotFound}/>
+   <Route path="/retention" component={()=><ProtectedPage roles={['owner','dispatcher']}><RetentionPage/></ProtectedPage>}/><Route path="/integrations" component={()=><ProtectedPage roles={['owner']}><IntegrationsPage/></ProtectedPage>}/><Route path="/track" component={TrackingPage}/><Route path="/track/:trackingNumber" component={TrackingPage}/><Route component={NotFound}/>
  </Switch></ErrorBoundary>;
 }
 
