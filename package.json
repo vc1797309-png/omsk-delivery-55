@@ -1,0 +1,16 @@
+{
+  "name": "omsk-delivery-55-repository",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.7",
+  "scripts": {
+    "typecheck": "tsc --build lib/api-client-react/tsconfig.json && pnpm --filter @workspace/omsk-delivery-55 run typecheck",
+    "build": "PORT=8080 BASE_PATH=/ pnpm --filter @workspace/omsk-delivery-55 run build",
+    "test:api": "python -m pytest artifacts/omsk-delivery-55/backend/tests",
+    "api:generate": "orval --config ./orval.config.mjs --project api-client-react"
+  },
+  "devDependencies": {
+    "orval": "8.41.0",
+    "typescript": "~5.9.3"
+  }
+}

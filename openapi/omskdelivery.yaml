@@ -1,0 +1,1735 @@
+openapi: 3.1.0
+info:
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+- url: /api
+  description: Base API path
+tags:
+- name: omskdelivery
+  description: Local delivery dispatch and courier operations in Omsk
+paths:
+  /omskdelivery/health:
+    get:
+      operationId: getDeliveryHealth
+      tags:
+      - omskdelivery
+      summary: Check the delivery service health
+      responses:
+        '200':
+          description: API and database health
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /omskdelivery/auth/session:
+    get:
+      operationId: getDeliverySession
+      tags:
+      - omskdelivery
+      summary: Get the current delivery staff session
+      responses:
+        '200':
+          description: Current user or anonymous session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliverySession'
+  /omskdelivery/auth/login:
+    post:
+      operationId: loginDelivery
+      tags:
+      - omskdelivery
+      summary: Sign in to a delivery staff role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryLoginInput'
+      responses:
+        '200':
+          description: Signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliverySession'
+        '401':
+          description: Invalid demo password or role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/auth/logout:
+    post:
+      operationId: logoutDelivery
+      tags:
+      - omskdelivery
+      summary: End the current delivery staff session
+      responses:
+        '200':
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+  /omskdelivery/public/summary:
+    get:
+      operationId: getDeliveryPublicSummary
+      tags:
+      - omskdelivery
+      summary: Get public delivery service information
+      responses:
+        '200':
+          description: Service details, service areas and delivery windows
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPublicSummary'
+  /omskdelivery/public/tariffs:
+    get:
+      operationId: getDeliveryTariffs
+      tags:
+      - omskdelivery
+      summary: Get the public delivery tariff by district
+      responses:
+        '200':
+          description: Current delivery tariffs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryTariff'
+  /omskdelivery/public/calculate:
+    post:
+      operationId: calculateDelivery
+      tags:
+      - omskdelivery
+      summary: Calculate delivery price by district and cargo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryCalculationInput'
+      responses:
+        '200':
+          description: Server-calculated delivery estimate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryEstimate'
+  /omskdelivery/public/orders:
+    post:
+      operationId: createDeliveryPublicOrder
+      tags:
+      - omskdelivery
+      summary: Create a delivery request from the public calculator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryPublicOrderInput'
+      responses:
+        '201':
+          description: Saved order and customer tracking number
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPublicOrderReceipt'
+        '400':
+          description: Invalid order request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/public/track/{trackingNumber}:
+    get:
+      operationId: getDeliveryPublicTracking
+      tags:
+      - omskdelivery
+      summary: Read customer-safe delivery progress
+      parameters:
+      - name: trackingNumber
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 10
+          maxLength: 100
+      responses:
+        '200':
+          description: Order status and customer-safe timeline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPublicTracking'
+        '404':
+          description: Tracking number not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/public/track/{trackingNumber}/proof:
+    get:
+      operationId: getDeliveryPublicProof
+      tags:
+      - omskdelivery
+      summary: Read delivery proof after the order is delivered
+      parameters:
+      - name: trackingNumber
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 10
+          maxLength: 100
+      responses:
+        '200':
+          description: Customer-visible proof-of-delivery image
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Image is not available for this order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/dashboard:
+    get:
+      operationId: getDeliveryDashboard
+      tags:
+      - omskdelivery
+      summary: Get owner and dispatcher delivery and SLA metrics
+      responses:
+        '200':
+          description: Today's deliveries, revenue, risks and recent events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDashboard'
+        '403':
+          description: Owner or dispatcher role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Staff sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/dispatch:
+    get:
+      operationId: getDeliveryDispatch
+      tags:
+      - omskdelivery
+      summary: Get dispatch orders, drivers and map coordinates
+      responses:
+        '200':
+          description: Dispatch data for the current day
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDispatch'
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders:
+    get:
+      operationId: getDeliveryOrders
+      tags:
+      - omskdelivery
+      summary: Search delivery orders
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+      - name: query
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 120
+      - name: district
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 80
+      responses:
+        '200':
+          description: Orders visible to the current staff role
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryOrder'
+        '401':
+          description: Staff sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      operationId: createDeliveryOrder
+      tags:
+      - omskdelivery
+      summary: Create an order from the dispatch office
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryOrderInput'
+      responses:
+        '201':
+          description: Created order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryOrder'
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders/{orderId}:
+    get:
+      operationId: getDeliveryOrder
+      tags:
+      - omskdelivery
+      summary: Get an order with its timeline, payments and photos
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Delivery order details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryOrderDetail'
+        '404':
+          description: Order not found or unavailable to this role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    patch:
+      operationId: updateDeliveryOrder
+      tags:
+      - omskdelivery
+      summary: Update assignment, time window or route position
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryOrderUpdate'
+      responses:
+        '200':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryOrder'
+        '403':
+          description: Role is not allowed to update the order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders/{orderId}/status:
+    patch:
+      operationId: updateDeliveryOrderStatus
+      tags:
+      - omskdelivery
+      summary: Change order status from the courier workspace
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryStatusUpdate'
+      responses:
+        '200':
+          description: Updated order and status timeline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryOrder'
+        '403':
+          description: Order is not assigned to this courier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders/{orderId}/payment:
+    post:
+      operationId: recordDeliveryPayment
+      tags:
+      - omskdelivery
+      summary: Record customer payment collected by a courier
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryPaymentInput'
+      responses:
+        '201':
+          description: Payment recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPayment'
+        '403':
+          description: Order is not available to this courier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders/{orderId}/proof:
+    get:
+      operationId: getDeliveryStaffProof
+      tags:
+      - omskdelivery
+      summary: Read a proof image for an authorized order
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Authorized proof-of-delivery image
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Order or proof image not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      operationId: uploadDeliveryProof
+      tags:
+      - omskdelivery
+      summary: Upload a delivery proof image up to 8 MB
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeliveryProofInput'
+      responses:
+        '201':
+          description: Proof image saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryProof'
+        '400':
+          description: Unsupported image or file larger than 8 MB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/orders/{orderId}/repeat:
+    post:
+      operationId: repeatDeliveryOrder
+      tags:
+      - omskdelivery
+      summary: Create a repeat order from a previous delivery
+      parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '201':
+          description: Repeat order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryOrder'
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/courier/route:
+    get:
+      operationId: getDeliveryCourierRoute
+      tags:
+      - omskdelivery
+      summary: Get the current courier's ordered route
+      responses:
+        '200':
+          description: Current shift route
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryCourierRoute'
+        '403':
+          description: Courier role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/finance/reconciliation:
+    get:
+      operationId: getDeliveryReconciliation
+      tags:
+      - omskdelivery
+      summary: Get courier cash and payment reconciliation
+      responses:
+        '200':
+          description: Shift totals and courier balances
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryFinanceSummary'
+        '403':
+          description: Owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/finance/reconciliation/{driverId}/close:
+    post:
+      operationId: closeDeliveryShift
+      tags:
+      - omskdelivery
+      summary: Close a courier shift and record cash handover
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryShiftCloseInput'
+      responses:
+        '201':
+          description: Shift reconciliation closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliverySettlement'
+        '403':
+          description: Owner or assigned courier role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/containers:
+    get:
+      operationId: getDeliveryContainers
+      tags:
+      - omskdelivery
+      summary: List customer debts for returnable containers
+      responses:
+        '200':
+          description: Issued and returned container balances
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryContainerBalance'
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/containers/movements:
+    post:
+      operationId: createDeliveryContainerMovement
+      tags:
+      - omskdelivery
+      summary: Record containers issued or returned at a delivery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryContainerMovementInput'
+      responses:
+        '201':
+          description: Container balance updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryContainerBalance'
+        '403':
+          description: Assigned courier, dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/retention:
+    get:
+      operationId: getDeliveryRetention
+      tags:
+      - omskdelivery
+      summary: Find customers due for a repeat delivery
+      responses:
+        '200':
+          description: Customers due for a follow-up delivery
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryRetentionItem'
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/drivers/{driverId}/route-sheet.pdf:
+    get:
+      operationId: getDeliveryRouteSheet
+      tags:
+      - omskdelivery
+      summary: Generate a Russian-language courier route sheet
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Route sheet PDF with a QR link to public tracking
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /omskdelivery/drivers/{driverId}/waybill.pdf:
+    get:
+      operationId: getDeliveryWaybill
+      tags:
+      - omskdelivery
+      summary: Generate a Russian-language transport waybill
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Transport waybill PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: Dispatcher or owner role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+    DeliveryRetentionItem:
+      type: object
+      required:
+      - customerId
+      - customerName
+      - phone
+      - cargoType
+      - lastOrderAt
+      - daysSinceOrder
+      - suggestedNextDate
+      - outstandingContainers
+      - lastOrderNumber
+      properties:
+        customerId:
+          type: integer
+        customerName:
+          type: string
+        phone:
+          type: string
+        cargoType:
+          $ref: '#/components/schemas/DeliveryCargoType'
+        lastOrderAt:
+          type: string
+          format: date-time
+        daysSinceOrder:
+          type: integer
+        suggestedNextDate:
+          type: string
+          format: date
+        outstandingContainers:
+          type: integer
+        lastOrderNumber:
+          type: string
+    DeliveryCargoType:
+      type: string
+      enum:
+      - parcel
+      - water
+      - perishable
+      - mixed
+    DeliveryContainerBalance:
+      type: object
+      required:
+      - customerId
+      - customerName
+      - phone
+      - issued
+      - returned
+      - debt
+      - lastOrderNumber
+      properties:
+        customerId:
+          type: integer
+        customerName:
+          type: string
+        phone:
+          type: string
+        issued:
+          type: integer
+        returned:
+          type: integer
+        debt:
+          type: integer
+        lastOrderNumber:
+          type:
+          - string
+          - 'null'
+    DeliveryContainerMovementInput:
+      type: object
+      required:
+      - orderId
+      - issued
+      - returned
+      properties:
+        orderId:
+          type: integer
+          minimum: 1
+        issued:
+          type: integer
+          minimum: 0
+          maximum: 100
+        returned:
+          type: integer
+          minimum: 0
+          maximum: 100
+        note:
+          type:
+          - string
+          - 'null'
+          maxLength: 240
+    DeliverySettlement:
+      type: object
+      required:
+      - driverId
+      - driverName
+      - cashReceived
+      - sbpReceived
+      - terminalReceived
+      - payout
+      - cashDue
+      - closed
+      properties:
+        driverId:
+          type: integer
+        driverName:
+          type: string
+        cashReceived:
+          type: integer
+        sbpReceived:
+          type: integer
+        terminalReceived:
+          type: integer
+        payout:
+          type: integer
+        cashDue:
+          type: integer
+        closed:
+          type: boolean
+    DeliveryShiftCloseInput:
+      type: object
+      required:
+      - actualCash
+      properties:
+        actualCash:
+          type: integer
+          minimum: 0
+        note:
+          type:
+          - string
+          - 'null'
+          maxLength: 500
+    DeliveryFinanceSummary:
+      type: object
+      required:
+      - cashReceived
+      - sbpReceived
+      - terminalReceived
+      - totalReceived
+      - courierPayout
+      - cashToCashbox
+      - settlements
+      properties:
+        cashReceived:
+          type: integer
+        sbpReceived:
+          type: integer
+        terminalReceived:
+          type: integer
+        totalReceived:
+          type: integer
+        courierPayout:
+          type: integer
+        cashToCashbox:
+          type: integer
+        settlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliverySettlement'
+    DeliveryCourierRoute:
+      type: object
+      required:
+      - driver
+      - stops
+      - totalStops
+      - estimatedMinutes
+      - estimatedDistanceKm
+      properties:
+        driver:
+          $ref: '#/components/schemas/DeliveryDriver'
+        stops:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryRouteStop'
+        totalStops:
+          type: integer
+        estimatedMinutes:
+          type: integer
+        estimatedDistanceKm:
+          type: number
+    DeliveryRouteStop:
+      type: object
+      required:
+      - orderId
+      - orderNumber
+      - customerName
+      - address
+      - district
+      - latitude
+      - longitude
+      - timeWindow
+      - status
+      - total
+      - weightKg
+      - volumeM3
+      - stopNumber
+      - containersIssued
+      - containersReturned
+      properties:
+        orderId:
+          type: integer
+        orderNumber:
+          type: string
+        customerName:
+          type: string
+        address:
+          type: string
+        district:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        timeWindow:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+        total:
+          type: integer
+        weightKg:
+          type: number
+        volumeM3:
+          type: number
+        stopNumber:
+          type: integer
+        containersIssued:
+          type: integer
+        containersReturned:
+          type: integer
+        comment:
+          type:
+          - string
+          - 'null'
+    DeliveryOrderStatus:
+      type: string
+      enum:
+      - new
+      - assigned
+      - in_transit
+      - at_location
+      - delivered
+      - no_answer
+      - returned
+      - cancelled
+    DeliveryDriver:
+      type: object
+      required:
+      - id
+      - name
+      - phone
+      - vehicle
+      - capacityKg
+      - capacityM3
+      - maxStops
+      - assignedWeightKg
+      - assignedVolumeM3
+      - stopCount
+      - status
+      - latitude
+      - longitude
+      - estimatedMinutes
+      - cashCollected
+      - payout
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        phone:
+          type: string
+        vehicle:
+          type: string
+        capacityKg:
+          type: number
+        capacityM3:
+          type: number
+        maxStops:
+          type: integer
+        assignedWeightKg:
+          type: number
+        assignedVolumeM3:
+          type: number
+        stopCount:
+          type: integer
+        status:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        estimatedMinutes:
+          type: integer
+        cashCollected:
+          type: integer
+        payout:
+          type: integer
+    DeliveryOrder:
+      type: object
+      required:
+      - id
+      - orderNumber
+      - customerName
+      - customerPhone
+      - address
+      - district
+      - latitude
+      - longitude
+      - cargoType
+      - status
+      - scheduledAt
+      - timeWindow
+      - total
+      - weightKg
+      - volumeM3
+      - driverId
+      - driverName
+      - paymentStatus
+      - containersIssued
+      - containersReturned
+      - proofAvailable
+      - createdAt
+      properties:
+        id:
+          type: integer
+        orderNumber:
+          type: string
+        customerName:
+          type: string
+        customerPhone:
+          type: string
+        address:
+          type: string
+        district:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        cargoType:
+          $ref: '#/components/schemas/DeliveryCargoType'
+        status:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+        scheduledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        timeWindow:
+          type: string
+        total:
+          type: integer
+        weightKg:
+          type: number
+        volumeM3:
+          type: number
+        driverId:
+          type:
+          - integer
+          - 'null'
+        driverName:
+          type:
+          - string
+          - 'null'
+        paymentStatus:
+          type: string
+        containersIssued:
+          type: integer
+        containersReturned:
+          type: integer
+        proofAvailable:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    DeliveryProof:
+      type: object
+      required:
+      - id
+      - orderId
+      - contentType
+      - size
+      - uploadedAt
+      - availableToCustomer
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: integer
+        contentType:
+          type: string
+        size:
+          type: integer
+        uploadedAt:
+          type: string
+          format: date-time
+        availableToCustomer:
+          type: boolean
+    DeliveryProofInput:
+      type: object
+      required:
+      - file
+      properties:
+        file:
+          type: string
+          format: binary
+    DeliveryPayment:
+      type: object
+      required:
+      - id
+      - orderId
+      - amount
+      - method
+      - collectedAt
+      - collectedBy
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: integer
+        amount:
+          type: integer
+        method:
+          $ref: '#/components/schemas/DeliveryPaymentMethod'
+        collectedAt:
+          type: string
+          format: date-time
+        collectedBy:
+          type: string
+    DeliveryPaymentMethod:
+      type: string
+      enum:
+      - cash
+      - sbp
+      - terminal
+    DeliveryPaymentInput:
+      type: object
+      required:
+      - amount
+      - method
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+        method:
+          $ref: '#/components/schemas/DeliveryPaymentMethod'
+        note:
+          type:
+          - string
+          - 'null'
+          maxLength: 240
+    DeliveryStatusUpdate:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+        note:
+          type:
+          - string
+          - 'null'
+          maxLength: 500
+        latitude:
+          type:
+          - number
+          - 'null'
+          minimum: 54
+          maximum: 56
+        longitude:
+          type:
+          - number
+          - 'null'
+          minimum: 72
+          maximum: 74
+    DeliveryOrderUpdate:
+      type: object
+      properties:
+        driverId:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+        scheduledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        timeWindow:
+          type: string
+          minLength: 5
+          maxLength: 40
+        stopNumber:
+          type: integer
+          minimum: 1
+          maximum: 100
+    DeliveryOrderDetail:
+      type: object
+      required:
+      - order
+      - timeline
+      - payments
+      - proof
+      properties:
+        order:
+          $ref: '#/components/schemas/DeliveryOrder'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryTimelineEntry'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryPayment'
+        proof:
+          anyOf:
+          - $ref: '#/components/schemas/DeliveryProof'
+          - type: 'null'
+    DeliveryTimelineEntry:
+      type: object
+      required:
+      - status
+      - label
+      - timestamp
+      - note
+      properties:
+        status:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+        label:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        note:
+          type:
+          - string
+          - 'null'
+    DeliveryOrderInput:
+      type: object
+      required:
+      - customerName
+      - customerPhone
+      - district
+      - address
+      - cargoType
+      - weightKg
+      - volumeM3
+      - total
+      - latitude
+      - longitude
+      - timeWindow
+      properties:
+        customerName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        customerPhone:
+          type: string
+          minLength: 7
+          maxLength: 30
+        district:
+          type: string
+          minLength: 2
+          maxLength: 80
+        address:
+          type: string
+          minLength: 5
+          maxLength: 240
+        cargoType:
+          $ref: '#/components/schemas/DeliveryCargoType'
+        weightKg:
+          type: number
+          minimum: 0
+          maximum: 5000
+        volumeM3:
+          type: number
+          minimum: 0
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        latitude:
+          type: number
+          minimum: 54
+          maximum: 56
+        longitude:
+          type: number
+          minimum: 72
+          maximum: 74
+        scheduledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        timeWindow:
+          type: string
+          minLength: 5
+          maxLength: 40
+        comment:
+          type:
+          - string
+          - 'null'
+          maxLength: 1000
+    DeliveryDispatch:
+      type: object
+      required:
+      - orders
+      - drivers
+      - unassignedCount
+      - activeCount
+      - mapLatitude
+      - mapLongitude
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryOrder'
+        drivers:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryDriver'
+        unassignedCount:
+          type: integer
+        activeCount:
+          type: integer
+        mapLatitude:
+          type: number
+        mapLongitude:
+          type: number
+    DeliveryDashboard:
+      type: object
+      required:
+      - ordersToday
+      - activeOrders
+      - deliveredToday
+      - onTimePercent
+      - revenueToday
+      - cashToCollect
+      - containerDebtUnits
+      - slaRiskCount
+      - recentActivities
+      properties:
+        ordersToday:
+          type: integer
+        activeOrders:
+          type: integer
+        deliveredToday:
+          type: integer
+        onTimePercent:
+          type: number
+        revenueToday:
+          type: integer
+        cashToCollect:
+          type: integer
+        containerDebtUnits:
+          type: integer
+        slaRiskCount:
+          type: integer
+        recentActivities:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryActivity'
+    DeliveryActivity:
+      type: object
+      required:
+      - id
+      - action
+      - details
+      - actor
+      - createdAt
+      properties:
+        id:
+          type: integer
+        action:
+          type: string
+        details:
+          type: string
+        actor:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    DeliveryPublicTracking:
+      type: object
+      required:
+      - orderNumber
+      - status
+      - statusLabel
+      - createdAt
+      - scheduledAt
+      - timeWindow
+      - district
+      - maskedAddress
+      - courierName
+      - courierPhone
+      - latitude
+      - longitude
+      - timeline
+      - proofUrl
+      properties:
+        orderNumber:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryOrderStatus'
+        statusLabel:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        scheduledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        timeWindow:
+          type: string
+        district:
+          type: string
+        maskedAddress:
+          type: string
+        courierName:
+          type:
+          - string
+          - 'null'
+        courierPhone:
+          type:
+          - string
+          - 'null'
+        latitude:
+          type:
+          - number
+          - 'null'
+        longitude:
+          type:
+          - number
+          - 'null'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryTimelineEntry'
+        proofUrl:
+          type:
+          - string
+          - 'null'
+    DeliveryPublicOrderReceipt:
+      type: object
+      required:
+      - orderNumber
+      - trackingNumber
+      - trackingUrl
+      - total
+      - timeWindow
+      properties:
+        orderNumber:
+          type: string
+        trackingNumber:
+          type: string
+        trackingUrl:
+          type: string
+          format: uri
+        total:
+          type: integer
+        timeWindow:
+          type: string
+    DeliveryPublicOrderInput:
+      type: object
+      required:
+      - customerName
+      - customerPhone
+      - district
+      - address
+      - cargoType
+      - weightKg
+      - volumeM3
+      - express
+      - floor
+      - elevator
+      - timeWindow
+      properties:
+        customerName:
+          type: string
+          minLength: 2
+          maxLength: 120
+        customerPhone:
+          type: string
+          minLength: 7
+          maxLength: 30
+        district:
+          type: string
+          minLength: 2
+          maxLength: 80
+        address:
+          type: string
+          minLength: 5
+          maxLength: 240
+        cargoType:
+          $ref: '#/components/schemas/DeliveryCargoType'
+        weightKg:
+          type: number
+          minimum: 0
+          maximum: 5000
+        volumeM3:
+          type: number
+          minimum: 0
+          maximum: 100
+        express:
+          type: boolean
+        floor:
+          type: integer
+          minimum: 1
+          maximum: 40
+        elevator:
+          type: boolean
+        scheduledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        timeWindow:
+          type: string
+          minLength: 5
+          maxLength: 40
+        comment:
+          type:
+          - string
+          - 'null'
+          maxLength: 1000
+    DeliveryEstimate:
+      type: object
+      required:
+      - district
+      - basePrice
+      - weightCharge
+      - expressFee
+      - floorFee
+      - total
+      properties:
+        district:
+          type: string
+        basePrice:
+          type: integer
+        weightCharge:
+          type: integer
+        expressFee:
+          type: integer
+        floorFee:
+          type: integer
+        total:
+          type: integer
+    DeliveryCalculationInput:
+      type: object
+      required:
+      - district
+      - cargoType
+      - weightKg
+      - express
+      - floor
+      - elevator
+      properties:
+        district:
+          type: string
+          minLength: 2
+          maxLength: 80
+        cargoType:
+          $ref: '#/components/schemas/DeliveryCargoType'
+        weightKg:
+          type: number
+          minimum: 0
+          maximum: 5000
+        express:
+          type: boolean
+        floor:
+          type: integer
+          minimum: 1
+          maximum: 40
+        elevator:
+          type: boolean
+    DeliveryTariff:
+      type: object
+      required:
+      - district
+      - basePrice
+      - includedWeightKg
+      - pricePerExtraKg
+      - expressFee
+      - floorFee
+      properties:
+        district:
+          type: string
+        basePrice:
+          type: integer
+          minimum: 0
+        includedWeightKg:
+          type: number
+          minimum: 0
+        pricePerExtraKg:
+          type: integer
+          minimum: 0
+        expressFee:
+          type: integer
+          minimum: 0
+        floorFee:
+          type: integer
+          minimum: 0
+    DeliveryPublicSummary:
+      type: object
+      required:
+      - serviceName
+      - servicePhone
+      - districts
+      - cargoTypes
+      - deliveryWindows
+      - heroImageUrl
+      properties:
+        serviceName:
+          type: string
+        servicePhone:
+          type: string
+        districts:
+          type: array
+          items:
+            type: string
+        cargoTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryCargoType'
+        deliveryWindows:
+          type: array
+          items:
+            type: string
+        heroImageUrl:
+          type: string
+    OkResponse:
+      type: object
+      required:
+      - ok
+      properties:
+        ok:
+          type: boolean
+    DeliverySession:
+      type: object
+      required:
+      - authenticated
+      - user
+      properties:
+        authenticated:
+          type: boolean
+        user:
+          anyOf:
+          - $ref: '#/components/schemas/DeliveryUser'
+          - type: 'null'
+    DeliveryUser:
+      type: object
+      required:
+      - id
+      - name
+      - email
+      - role
+      - phone
+      - driverId
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/DeliveryRole'
+        phone:
+          type: string
+        driverId:
+          type:
+          - integer
+          - 'null'
+    DeliveryRole:
+      type: string
+      enum:
+      - owner
+      - dispatcher
+      - courier
+    DeliveryLoginInput:
+      type: object
+      required:
+      - role
+      - password
+      properties:
+        role:
+          $ref: '#/components/schemas/DeliveryRole'
+        password:
+          type: string
+          minLength: 1
+          maxLength: 120
+        driverId:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+      - status
