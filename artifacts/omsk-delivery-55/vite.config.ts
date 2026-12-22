@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
+import { seoFilesPlugin } from './vite-seo-plugin';
 
 const rawPort = process.env.PORT;
 
@@ -33,6 +34,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
+    seoFilesPlugin(basePath, ['/', '/track'], ['/login', '/dashboard', '/dispatch', '/orders', '/courier', '/finance', '/containers', '/retention']),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [
@@ -63,6 +65,19 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
+    minify: 'esbuild',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (/\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor';
+          if (id.includes('/@tanstack/')) return 'query-vendor';
+          if (id.includes('/lucide-react/')) return 'icons';
+          if (id.includes('/@radix-ui/')) return 'radix-vendor';
+          if (/(recharts|\/d3-)/.test(id)) return 'charts';
+        },
+      },
+    },
   },
   server: {
     port,

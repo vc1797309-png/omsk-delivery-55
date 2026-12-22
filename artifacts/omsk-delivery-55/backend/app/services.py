@@ -22,6 +22,7 @@ from .models import (
     Tariff,
     User,
 )
+from .profiles import get_profile, subscription_discount
 from .security import tracking_token_for, tracking_token_hash
 
 OMS_TIMEZONE = ZoneInfo("Asia/Omsk")
@@ -98,18 +99,28 @@ def calculate_estimate(
     express: bool,
     floor: int,
     elevator: bool,
+    service_profile: str = "farm",
+    profile_details: dict | None = None,
 ) -> dict[str, int | str]:
     tariff = get_tariff(db, district)
-    weight_charge = math.ceil(max(0.0, weight_kg - tariff.included_weight_kg) * tariff.extra_kg_price)
-    express_fee = tariff.express_fee if express else 0
-    floor_fee = max(0, floor - 1) * tariff.floor_fee if not elevator else 0
+    profile = get_profile(service_profile)
+    details = profile_details or {}
+    discount = subscription_discount(service_profile, details)
+    base_price = round(tariff.base_price * profile["factor"] * (1 - discount))
+    weight_charge = math.ceil(
+        max(0.0, weight_kg - tariff.included_weight_kg)
+        * tariff.extra_kg_price
+        * profile["weight_factor"]
+    )
+    express_fee = profile["express_fee"] if express else 0
+    floor_fee = round(max(0, floor - 1) * tariff.floor_fee * profile["floor_factor"]) if not elevator else 0
     return {
         "district": tariff.district,
-        "basePrice": tariff.base_price,
+        "basePrice": base_price,
         "weightCharge": weight_charge,
         "expressFee": express_fee,
         "floorFee": floor_fee,
-        "total": tariff.base_price + weight_charge + express_fee + floor_fee,
+        "total": base_price + weight_charge + express_fee + floor_fee,
     }
 
 
@@ -135,6 +146,8 @@ def serialize_order(order: DeliveryOrder) -> dict:
         "latitude": order.latitude,
         "longitude": order.longitude,
         "cargoType": order.cargo_type,
+        "serviceProfile": order.service_profile,
+        "profileDetails": order.profile_details or {},
         "status": order.status,
         "scheduledAt": as_utc(order.scheduled_at),
         "timeWindow": order.time_window,
@@ -273,21 +286,32 @@ def serialize_activity(activity: Activity) -> dict:
     }
 
 
-def _container_totals(db: Session, customer_id: int | None = None) -> list[dict]:
+def _container_totals(
+    db: Session,
+    customer_id: int | None = None,
+    service_profile: str | None = None,
+) -> list[dict]:
     query = select(Customer).options(joinedload(Customer.movements), joinedload(Customer.orders))
     if customer_id is not None:
         query = query.where(Customer.id == customer_id)
     customers = db.scalars(query.order_by(Customer.name.asc())).unique().all()
     balances: list[dict] = []
     for customer in customers:
-        if not customer.movements:
+        movements = customer.movements
+        if service_profile:
+            movements = [
+                movement
+                for movement in movements
+                if movement.order and movement.order.service_profile == service_profile
+            ]
+        if not movements:
             continue
-        issued = sum(movement.issued for movement in customer.movements)
-        returned = sum(movement.returned for movement in customer.movements)
+        issued = sum(movement.issued for movement in movements)
+        returned = sum(movement.returned for movement in movements)
         if issued == 0 and returned == 0:
             continue
         last_order = max(
-            (movement.order for movement in customer.movements if movement.order is not None),
+            (movement.order for movement in movements if movement.order is not None),
             key=lambda order: order.created_at,
             default=None,
         )
@@ -349,6 +373,8 @@ def create_order_record(
     is_express: bool = False,
     comments: str | None = None,
     container_count: int = 0,
+    service_profile: str = "farm",
+    profile_details: dict | None = None,
 ) -> tuple[DeliveryOrder, str]:
     normalized_phone = "".join(char for char in customer_phone if char.isdigit() or char == "+")
     customer = db.scalar(select(Customer).where(Customer.phone == normalized_phone))
@@ -364,6 +390,9 @@ def create_order_record(
         raise HTTPException(status_code=400, detail="Неизвестный район доставки.")
     latitude = latitude if latitude is not None else center[0]
     longitude = longitude if longitude is not None else center[1]
+    options = dict(profile_details or {})
+    if service_profile == "flowers" and is_express:
+        options["slaDeadlineAt"] = (utc_now() + timedelta(minutes=60)).isoformat()
     order = DeliveryOrder(
         order_number="pending",
         tracking_token_hash="pending",
@@ -374,6 +403,8 @@ def create_order_record(
         latitude=latitude,
         longitude=longitude,
         cargo_type=cargo_type,
+        service_profile=service_profile,
+        profile_details=options,
         weight_kg=weight_kg,
         volume_m3=volume_m3,
         floor=floor,
@@ -472,7 +503,19 @@ def get_public_tracking(db: Session, token: str) -> dict:
 def is_sla_risk(order: DeliveryOrder, current_time: datetime | None = None) -> bool:
     if order.status in {"delivered", "cancelled", "returned"}:
         return False
-    scheduled = as_utc(order.scheduled_at)
     now = current_time or utc_now()
+    if order.service_profile == "flowers" and order.is_express:
+        raw_deadline = (order.profile_details or {}).get("slaDeadlineAt")
+        deadline = None
+        if isinstance(raw_deadline, str):
+            try:
+                deadline = as_utc(datetime.fromisoformat(raw_deadline.replace("Z", "+00:00")))
+            except ValueError:
+                deadline = None
+        if deadline is None:
+            created_at = as_utc(order.created_at)
+            deadline = created_at + timedelta(minutes=60) if created_at else None
+        return bool(deadline and deadline <= now + timedelta(minutes=15))
+    scheduled = as_utc(order.scheduled_at)
     return bool(scheduled and scheduled <= now + timedelta(minutes=30))
 

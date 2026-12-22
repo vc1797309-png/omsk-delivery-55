@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from .models import (
     Tariff,
     User,
 )
+from .profiles import SERVICE_PROFILES, get_profile
 from .security import tracking_token_for, tracking_token_hash
 
 DISTRICTS = [
@@ -139,17 +141,33 @@ def seed_demo(db: Session) -> None:
 
         status = statuses[index]
         driver = None if status == "new" or index == 3 else drivers[(index + 1) % len(drivers)]
-        cargo_type = "water" if index % 3 == 0 else ("perishable" if index % 5 == 0 else "parcel")
-        weight = 12.0 + (index % 4) * 4.5 if cargo_type == "water" else 2.5 + (index % 5) * 3.2
-        volume = round(max(0.03, weight / (50 if cargo_type == "water" else 70)), 2)
-        time_window = ["10:00–14:00", "14:00–18:00", "18:00–22:00"][index % 3]
+        profile_id = list(SERVICE_PROFILES)[index % len(SERVICE_PROFILES)]
+        profile = get_profile(profile_id)
+        cargo_type = profile["cargo_types"][index % len(profile["cargo_types"])]
+        weight = 12.0 + (index % 4) * 4.5 if profile_id == "cargo" else 2.5 + (index % 5) * 3.2
+        volume = round(max(0.03, weight / (50 if profile_id == "cargo" else 70)), 2)
+        time_window = profile["windows"][index % len(profile["windows"])]
         scheduled_at = now + timedelta(minutes=(index - 6) * 28)
         floor = index % 8 + 1
         has_elevator = index % 4 != 0
-        express = index % 6 == 0
-        total = base_price + max(0, int(weight - 15) * 30) + (250 if express else 0)
+        express = profile_id == "flowers" or index % 6 == 0
+        details = {
+            "subscriptionDays": 7 if profile_id == "farm" and index % 2 == 0 else (
+                [5, 7, 14][index % 3] if profile_id == "meals" else 0
+            ),
+            "temperatureControlled": profile_id == "farm",
+            "contactless": profile_id == "farm",
+            "returnBag": profile_id == "meals",
+            "giftMessage": "С любовью!" if profile_id == "flowers" else "",
+            "manualCarry": profile_id == "cargo" and not has_elevator,
+        }
+        if profile_id == "flowers":
+            details["slaDeadlineAt"] = (now + timedelta(minutes=60)).isoformat()
+        total = round(base_price * profile["factor"]) + math.ceil(
+            max(0, weight - 15) * 30 * profile["weight_factor"]
+        ) + (profile["express_fee"] if express else 0)
         if not has_elevator:
-            total += max(0, floor - 1) * 40
+            total += round(max(0, floor - 1) * 40 * profile["floor_factor"])
         order = DeliveryOrder(
             order_number="pending",
             tracking_token_hash="pending",
@@ -161,6 +179,8 @@ def seed_demo(db: Session) -> None:
             latitude=round(base_lat + ((index % 3) - 1) * 0.003, 6),
             longitude=round(base_lon + ((index % 4) - 1.5) * 0.003, 6),
             cargo_type=cargo_type,
+            service_profile=profile_id,
+            profile_details=details,
             weight_kg=weight,
             volume_m3=volume,
             floor=floor,
@@ -171,8 +191,8 @@ def seed_demo(db: Session) -> None:
             scheduled_at=scheduled_at,
             stop_number=(index % 5) + 1 if driver else None,
             comments="Курьеру позвонить по прибытии." if index % 4 == 0 else None,
-            containers_issued=2 if cargo_type == "water" and index % 2 == 0 else 0,
-            containers_returned=1 if cargo_type == "water" and index % 3 == 0 else 0,
+            containers_issued=1 if index < 8 else 0,
+            containers_returned=1 if 4 <= index < 8 else 0,
         )
         db.add(order)
         db.flush()
@@ -246,12 +266,12 @@ def seed_demo(db: Session) -> None:
                 )
             )
 
-        if status == "delivered" and index == 0:
+        if status == "delivered" and (index == 0 or profile_id == "flowers"):
             db.add(
                 DeliveryProof(
                     order_id=order.id,
                     storage_backend="static",
-                    storage_key="images/pod-sample.webp",
+                    storage_key="images/profile-flowers.webp" if profile_id == "flowers" else "images/pod-sample.webp",
                     content_type="image/webp",
                     size_bytes=110_000,
                     created_at=scheduled_at + timedelta(minutes=16),

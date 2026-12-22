@@ -1,0 +1,33 @@
+kind = "web"
+previewPath = "/omsk-delivery-55/"
+title = "ОмскДоставка 55"
+description = "CRM и логистическая диспетчерская для служб доставки Омска: управление заказами, курьерами, расчётами, трекинг и публичный калькулятор."
+version = "1.0.0"
+id = "artifacts/omsk-delivery-55"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/omsk-delivery-55/", "/api/omskdelivery", "/health" ]
+localPort = 22261
+
+[services.development]
+run = "bash dev.sh"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/omsk-delivery-55", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/omsk-delivery-55/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22261"
+BASE_PATH = "/omsk-delivery-55/"
+APP_BASE_PATH = "/omsk-delivery-55/"
+APP_ENV = "development"
+OD_INIT_DB = "true"
+OD_SEED_DEMO = "true"
+OD_DEMO_ENABLED = "true"

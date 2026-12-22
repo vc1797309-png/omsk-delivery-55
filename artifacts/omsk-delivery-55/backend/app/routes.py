@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from .config import APP_BASE_PATH, DEMO_ENABLED
@@ -25,6 +25,7 @@ from .models import (
     Tariff,
     User,
 )
+from .profiles import SERVICE_PROFILES, get_profile
 from .schemas import (
     CalculationInput,
     ContainerMovementInput,
@@ -36,6 +37,7 @@ from .schemas import (
     PublicOrderInput,
     ShiftCloseInput,
     StatusUpdate,
+    ServiceProfile,
 )
 from .security import (
     current_session_user,
@@ -167,23 +169,31 @@ def public_summary(db: Session = Depends(get_db)):
         "serviceName": "ОмскДоставка 55",
         "servicePhone": "+7 (3812) 22-55-55",
         "districts": districts,
-        "cargoTypes": ["parcel", "water", "perishable", "mixed"],
+        "cargoTypes": ["pet_food", "farm_box", "meal", "catering", "flowers", "gift", "furniture", "appliance", "pallet"],
         "deliveryWindows": ["10:00–14:00", "14:00–18:00", "18:00–22:00"],
+        "serviceProfiles": [
+            {"id": key, "title": value["title"], "accent": value["accent"]}
+            for key, value in SERVICE_PROFILES.items()
+        ],
         "heroImageUrl": f"{base}/images/delivery-hero.webp" if base else "/images/delivery-hero.webp",
     }
 
 
 @router.get("/public/tariffs")
-def public_tariffs(db: Session = Depends(get_db)):
+def public_tariffs(
+    service_profile: ServiceProfile = Query(default="farm", alias="serviceProfile"),
+    db: Session = Depends(get_db),
+):
+    profile = get_profile(service_profile)
     tariffs = db.scalars(select(Tariff).where(Tariff.is_active.is_(True)).order_by(Tariff.id.asc())).all()
     return [
         {
             "district": tariff.district,
-            "basePrice": tariff.base_price,
+            "basePrice": round(tariff.base_price * profile["factor"]),
             "includedWeightKg": tariff.included_weight_kg,
-            "pricePerExtraKg": tariff.extra_kg_price,
-            "expressFee": tariff.express_fee,
-            "floorFee": tariff.floor_fee,
+            "pricePerExtraKg": round(tariff.extra_kg_price * profile["weight_factor"]),
+            "expressFee": profile["express_fee"],
+            "floorFee": round(tariff.floor_fee * profile["floor_factor"]),
         }
         for tariff in tariffs
     ]
@@ -198,6 +208,8 @@ def calculate(payload: CalculationInput, db: Session = Depends(get_db)):
         payload.express,
         payload.floor,
         payload.elevator,
+        payload.service_profile,
+        payload.profile_details,
     )
 
 
@@ -210,6 +222,8 @@ def create_public_order(payload: PublicOrderInput, request: Request, db: Session
         payload.express,
         payload.floor,
         payload.elevator,
+        payload.service_profile,
+        payload.profile_details,
     )
     order, token = create_order_record(
         db,
@@ -228,6 +242,8 @@ def create_public_order(payload: PublicOrderInput, request: Request, db: Session
         has_elevator=payload.elevator,
         is_express=payload.express,
         comments=payload.comment,
+        service_profile=payload.service_profile,
+        profile_details=payload.profile_details,
     )
     db.commit()
     order = load_order(db, order.id)
@@ -289,15 +305,22 @@ def public_proof(tracking_number: str, db: Session = Depends(get_db)):
 
 
 @router.get("/dashboard")
-def dashboard(request: Request, db: Session = Depends(get_db)):
+def dashboard(
+    request: Request,
+    service_profile: ServiceProfile | None = Query(default=None, alias="serviceProfile"),
+    db: Session = Depends(get_db),
+):
     user = require_user(request, db)
     require_roles(user, "owner", "dispatcher")
     start, end, _ = today_range()
-    orders = db.scalars(
+    orders_query = (
         select(DeliveryOrder)
         .options(joinedload(DeliveryOrder.customer), joinedload(DeliveryOrder.driver), joinedload(DeliveryOrder.payments), joinedload(DeliveryOrder.proofs))
         .where(DeliveryOrder.created_at >= start, DeliveryOrder.created_at < end)
-    ).unique().all()
+    )
+    if service_profile:
+        orders_query = orders_query.where(DeliveryOrder.service_profile == service_profile)
+    orders = db.scalars(orders_query).unique().all()
     delivered = [order for order in orders if order.status == "delivered"]
     delivered_events = [
         db.scalar(
@@ -313,19 +336,18 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         if event and as_utc(event.created_at) <= (as_utc(order.scheduled_at) or as_utc(event.created_at)) + timedelta(minutes=30)
     )
     start, end, _ = today_range()
-    payments = db.scalars(select(Payment).where(Payment.created_at >= start, Payment.created_at < end)).all()
+    payments_query = select(Payment).where(Payment.created_at >= start, Payment.created_at < end)
+    if service_profile:
+        payments_query = payments_query.join(DeliveryOrder).where(DeliveryOrder.service_profile == service_profile)
+    payments = db.scalars(payments_query).all()
     cash_to_collect = sum(
         max(0, order.total - sum(payment.amount for payment in order.payments))
         for order in orders
         if order.driver_id and order.status in ACTIVE_STATUSES
     )
-    issued, returned = db.execute(
-        select(
-            func.coalesce(func.sum(ContainerMovement.issued), 0),
-            func.coalesce(func.sum(ContainerMovement.returned), 0),
-        )
-    ).one()
-    container_debt = issued - returned
+    container_debt = sum(
+        item["debt"] for item in _container_totals(db, service_profile=service_profile)
+    )
     recent = db.scalars(select(Activity).order_by(Activity.created_at.desc(), Activity.id.desc()).limit(8)).all()
     return {
         "ordersToday": len(orders),
@@ -341,11 +363,15 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/dispatch")
-def dispatch(request: Request, db: Session = Depends(get_db)):
+def dispatch(
+    request: Request,
+    service_profile: ServiceProfile | None = Query(default=None, alias="serviceProfile"),
+    db: Session = Depends(get_db),
+):
     user = require_user(request, db)
     require_roles(user, "owner", "dispatcher")
     start, end, _ = today_range()
-    orders = db.scalars(
+    query = (
         select(DeliveryOrder)
         .options(
             joinedload(DeliveryOrder.customer),
@@ -355,7 +381,10 @@ def dispatch(request: Request, db: Session = Depends(get_db)):
         )
         .where(DeliveryOrder.created_at >= start, DeliveryOrder.created_at < end, DeliveryOrder.status != "cancelled")
         .order_by(DeliveryOrder.scheduled_at.asc(), DeliveryOrder.id.asc())
-    ).unique().all()
+    )
+    if service_profile:
+        query = query.where(DeliveryOrder.service_profile == service_profile)
+    orders = db.scalars(query).unique().all()
     drivers = db.scalars(select(Driver).where(Driver.is_active.is_(True)).order_by(Driver.id.asc())).all()
     return {
         "orders": [serialize_order(order) for order in orders],
@@ -371,8 +400,9 @@ def dispatch(request: Request, db: Session = Depends(get_db)):
 def list_orders(
     request: Request,
     status_filter: OrderStatus | None = Query(default=None, alias="status"),
-    query_text: str | None = Query(default=None, alias="search", max_length=120),
+    query_text: str | None = Query(default=None, alias="query", max_length=120),
     district: str | None = Query(default=None, max_length=80),
+    service_profile: ServiceProfile | None = Query(default=None, alias="serviceProfile"),
     db: Session = Depends(get_db),
 ):
     user = require_user(request, db)
@@ -392,6 +422,8 @@ def list_orders(
         statement = statement.where(DeliveryOrder.status == status_filter)
     if district:
         statement = statement.where(DeliveryOrder.district == district)
+    if service_profile:
+        statement = statement.where(DeliveryOrder.service_profile == service_profile)
     orders = db.scalars(statement).unique().all()
     if query_text:
         needle = query_text.casefold()
@@ -431,7 +463,12 @@ def create_internal_order(payload: OrderInput, request: Request, db: Session = D
         actor=_actor(user),
         latitude=payload.latitude,
         longitude=payload.longitude,
+        floor=payload.floor,
+        has_elevator=payload.elevator,
+        is_express=payload.express,
         comments=payload.comment,
+        service_profile=payload.service_profile,
+        profile_details=payload.profile_details,
     )
     db.commit()
     return serialize_order(load_order(db, order.id))
@@ -513,6 +550,15 @@ def update_order_status(
         raise HTTPException(
             status_code=409,
             detail=f"Нельзя изменить статус «{STATUS_LABELS.get(order.status, order.status)}» на «{STATUS_LABELS.get(payload.status, payload.status)}».",
+        )
+    if (
+        payload.status == "delivered"
+        and order.service_profile == "flowers"
+        and not order.proofs
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Для профиля «Цветы и подарки» сначала загрузите фото вручения.",
         )
     if payload.latitude is not None and payload.longitude is not None and order.driver:
         order.driver.latitude = payload.latitude
@@ -666,6 +712,8 @@ def repeat_order(order_id: int, request: Request, db: Session = Depends(get_db))
         has_elevator=previous.has_elevator,
         is_express=previous.is_express,
         comments=previous.comments,
+        service_profile=previous.service_profile,
+        profile_details=previous.profile_details,
     )
     db.commit()
     return serialize_order(load_order(db, new_order.id))
@@ -691,6 +739,8 @@ def courier_route(request: Request, db: Session = Depends(get_db)):
                 "customerName": order.customer.name,
                 "address": order.address,
                 "district": order.district,
+                "cargoType": order.cargo_type,
+                "serviceProfile": order.service_profile,
                 "latitude": order.latitude,
                 "longitude": order.longitude,
                 "timeWindow": order.time_window,
@@ -814,10 +864,14 @@ def close_shift(
 
 
 @router.get("/containers")
-def get_containers(request: Request, db: Session = Depends(get_db)):
+def get_containers(
+    request: Request,
+    service_profile: ServiceProfile | None = Query(default=None, alias="serviceProfile"),
+    db: Session = Depends(get_db),
+):
     user = require_user(request, db)
     require_roles(user, "owner", "dispatcher")
-    return _container_totals(db)
+    return _container_totals(db, service_profile=service_profile)
 
 
 @router.post("/containers/movements", status_code=status.HTTP_201_CREATED)
@@ -884,7 +938,21 @@ def get_retention(request: Request, db: Session = Depends(get_db)):
     for customer_id, order in latest_by_customer.items():
         ordered_at = as_utc(order.created_at)
         days = max(0, (now_local.date() - ordered_at.astimezone(OMS_TIMEZONE).date()).days)
-        interval = {"water": 10, "perishable": 14, "parcel": 30, "mixed": 14}[order.cargo_type]
+        interval = {
+            "water": 10,
+            "perishable": 14,
+            "parcel": 30,
+            "mixed": 14,
+            "pet_food": 14,
+            "farm_box": 7,
+            "meal": 7,
+            "catering": 7,
+            "flowers": 3,
+            "gift": 30,
+            "furniture": 180,
+            "appliance": 180,
+            "pallet": 60,
+        }.get(order.cargo_type, 30)
         suggested = ordered_at.astimezone(OMS_TIMEZONE).date() + timedelta(days=interval)
         items.append(
             {

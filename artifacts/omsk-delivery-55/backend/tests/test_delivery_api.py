@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 from PIL import Image
@@ -8,6 +9,7 @@ from app.database import SessionLocal
 from app.models import DeliveryOrder, DeliveryProof, Driver, Payment, User
 from app.seed import seed_demo
 from app.security import tracking_token_for, tracking_token_hash
+from app.services import is_sla_risk
 
 from .helpers import login_as
 
@@ -92,6 +94,129 @@ def test_public_estimate_and_tracking_are_server_calculated_and_private(client):
     assert body["maskedAddress"] == "ул. Ленина, 10"
     assert "customerPhone" not in body
     assert "Позвонить" not in str(body["timeline"])
+
+
+def test_service_profiles_change_tariffs_and_filter_orders(client):
+    summary = client.get("/api/omskdelivery/public/summary")
+    profiles = summary.json()["serviceProfiles"]
+    assert {item["id"] for item in profiles} == {"farm", "meals", "flowers", "cargo"}
+    assert len(summary.json()["districts"]) == 5
+
+    farm_tariffs = client.get("/api/omskdelivery/public/tariffs", params={"serviceProfile": "farm"}).json()
+    cargo_tariffs = client.get("/api/omskdelivery/public/tariffs", params={"serviceProfile": "cargo"}).json()
+    assert farm_tariffs[0]["basePrice"] < cargo_tariffs[0]["basePrice"]
+
+    estimate = client.post(
+        "/api/omskdelivery/public/calculate",
+        json={
+            "district": "Центральный округ",
+            "cargoType": "flowers",
+            "serviceProfile": "flowers",
+            "profileDetails": {"giftMessage": "С праздником"},
+            "weightKg": 2,
+            "express": True,
+            "floor": 1,
+            "elevator": True,
+        },
+    )
+    assert estimate.status_code == 200
+    assert estimate.json()["expressFee"] == 600
+
+    created = client.post(
+        "/api/omskdelivery/public/orders",
+        json={
+            "customerName": "Покупатель цветов",
+            "customerPhone": "+7 900 123 45 67",
+            "district": "Центральный округ",
+            "address": "ул. Ленина, 12",
+            "cargoType": "flowers",
+            "serviceProfile": "flowers",
+            "profileDetails": {"giftMessage": "С праздником"},
+            "weightKg": 2,
+            "volumeM3": 0.04,
+            "express": True,
+            "floor": 1,
+            "elevator": True,
+            "timeWindow": "В течение 60 минут",
+        },
+    )
+    assert created.status_code == 201, created.text
+    with SessionLocal() as db:
+        saved = db.query(DeliveryOrder).filter_by(order_number=created.json()["orderNumber"]).one()
+        assert saved.service_profile == "flowers"
+        assert saved.profile_details["giftMessage"] == "С праздником"
+        assert saved.profile_details["slaDeadlineAt"]
+        now = datetime.now(timezone.utc)
+        saved.profile_details = {"slaDeadlineAt": (now - timedelta(minutes=1)).isoformat()}
+        assert is_sla_risk(saved, now)
+
+    login_as(client, "dispatcher")
+    internal = client.post(
+        "/api/omskdelivery/orders",
+        json={
+            "customerName": "Заказ для букета",
+            "customerPhone": "+7 900 123 45 68",
+            "district": "Центральный округ",
+            "address": "ул. Герцена, 17",
+            "cargoType": "flowers",
+            "serviceProfile": "flowers",
+            "weightKg": 1,
+            "volumeM3": 0.02,
+            "total": 1100,
+            "latitude": 54.9893,
+            "longitude": 73.3682,
+            "express": True,
+            "timeWindow": "В течение 60 минут",
+        },
+    )
+    assert internal.status_code == 201, internal.text
+    with SessionLocal() as db:
+        saved_internal = db.query(DeliveryOrder).filter_by(order_number=internal.json()["orderNumber"]).one()
+        assert saved_internal.is_express is True
+        assert saved_internal.profile_details["slaDeadlineAt"]
+
+    meals = client.get("/api/omskdelivery/orders", params={"serviceProfile": "meals"}).json()
+    all_orders = client.get("/api/omskdelivery/orders").json()
+    assert meals and all(order["serviceProfile"] == "meals" for order in meals)
+    assert len(all_orders) == 17
+    dispatch = client.get("/api/omskdelivery/dispatch", params={"serviceProfile": "flowers"}).json()
+    assert dispatch["orders"] and all(order["serviceProfile"] == "flowers" for order in dispatch["orders"])
+    balances = client.get("/api/omskdelivery/containers", params={"serviceProfile": "meals"}).json()
+    assert balances and all(item["debt"] >= 0 for item in balances)
+
+
+def test_flower_orders_require_delivery_photo_and_local_storage_works(client):
+    login_as(client, "dispatcher")
+    flower_order = client.get("/api/omskdelivery/orders", params={"serviceProfile": "flowers"}).json()
+    flower_without_proof = next(order for order in flower_order if order["status"] == "no_answer")
+    order_id = flower_without_proof["id"]
+    blocked = client.patch(
+        f"/api/omskdelivery/orders/{order_id}/status",
+        json={"status": "delivered"},
+    )
+    assert blocked.status_code == 409
+    assert "фото вручения" in blocked.json()["detail"].lower()
+    assert client.patch(
+        f"/api/omskdelivery/orders/{order_id}/status",
+        json={"status": "in_transit"},
+    ).status_code == 200
+    assert client.patch(
+        f"/api/omskdelivery/orders/{order_id}/status",
+        json={"status": "at_location"},
+    ).status_code == 200
+
+    image = Image.new("RGB", (24, 16), color=(180, 20, 60))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    uploaded = client.post(
+        f"/api/omskdelivery/orders/{order_id}/proof",
+        files={"file": ("bouquet.png", buffer.getvalue(), "image/png")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    assert client.get(f"/api/omskdelivery/orders/{order_id}").json()["order"]["status"] == "delivered"
+    with SessionLocal() as db:
+        proof = db.query(DeliveryProof).filter_by(order_id=order_id).one()
+        assert proof.storage_backend == "local"
 
 
 def test_dispatch_assignment_recalculates_route_and_enforces_status_rules(client):

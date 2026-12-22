@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -98,6 +99,8 @@ class DeliveryOrder(Base):
     latitude: Mapped[float] = mapped_column(Float, nullable=False)
     longitude: Mapped[float] = mapped_column(Float, nullable=False)
     cargo_type: Mapped[str] = mapped_column(String(40), default="parcel", nullable=False)
+    service_profile: Mapped[str] = mapped_column(String(24), default="farm", nullable=False, index=True)
+    profile_details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     weight_kg: Mapped[float] = mapped_column(Float, default=5.0, nullable=False)
     volume_m3: Mapped[float] = mapped_column(Float, default=0.04, nullable=False)
     floor: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

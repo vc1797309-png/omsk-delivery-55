@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,7 +22,12 @@ class APIModel(BaseModel):
 
 
 Role = Literal["owner", "dispatcher", "courier"]
-CargoType = Literal["parcel", "water", "perishable", "mixed"]
+CargoType = Literal[
+    "parcel", "water", "perishable", "mixed",
+    "pet_food", "farm_box", "meal", "catering", "flowers", "gift",
+    "furniture", "appliance", "pallet",
+]
+ServiceProfile = Literal["farm", "meals", "flowers", "cargo"]
 OrderStatus = Literal[
     "new",
     "assigned",
@@ -49,6 +54,8 @@ class CalculationInput(APIModel):
     express: bool
     floor: int = Field(ge=1, le=40)
     elevator: bool
+    service_profile: ServiceProfile = "farm"
+    profile_details: dict[str, Any] = Field(default_factory=dict)
 
 
 class PublicOrderInput(APIModel):
@@ -65,6 +72,8 @@ class PublicOrderInput(APIModel):
     scheduled_at: datetime | None = None
     time_window: str = Field(min_length=5, max_length=40)
     comment: str | None = Field(default=None, max_length=1000)
+    service_profile: ServiceProfile = "farm"
+    profile_details: dict[str, Any] = Field(default_factory=dict)
 
 
 class OrderInput(APIModel):
@@ -78,9 +87,14 @@ class OrderInput(APIModel):
     total: int = Field(ge=0)
     latitude: float = Field(ge=54, le=56)
     longitude: float = Field(ge=72, le=74)
+    express: bool = False
+    floor: int = Field(default=1, ge=1, le=40)
+    elevator: bool = True
     scheduled_at: datetime | None = None
     time_window: str = Field(min_length=5, max_length=40)
     comment: str | None = Field(default=None, max_length=1000)
+    service_profile: ServiceProfile = "farm"
+    profile_details: dict[str, Any] = Field(default_factory=dict)
 
 
 class OrderUpdate(APIModel):

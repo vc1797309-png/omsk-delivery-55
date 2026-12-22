@@ -8,7 +8,7 @@ from pathlib import Path
 import boto3
 from PIL import Image, UnidentifiedImageError
 
-from .config import ALLOWED_IMAGE_TYPES, IS_PRODUCTION, MAX_PROOF_BYTES, STATIC_DIR, UPLOAD_DIR
+from .config import ALLOWED_IMAGE_TYPES, MAX_PROOF_BYTES, STATIC_DIR, UPLOAD_DIR
 
 S3_KEYS = ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY")
 
@@ -25,10 +25,6 @@ def _s3_settings() -> dict[str, str] | None:
             "Для S3 нужно задать S3_ENDPOINT_URL, S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY."
         )
     if not any(configured):
-        if IS_PRODUCTION:
-            raise StorageConfigurationError(
-                "В production нужно настроить S3-совместимое хранилище для фотографий."
-            )
         return None
     return values
 
