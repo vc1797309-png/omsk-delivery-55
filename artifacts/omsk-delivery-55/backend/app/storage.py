@@ -20,6 +20,10 @@ class StorageConfigurationError(RuntimeError):
 def _s3_settings() -> dict[str, str] | None:
     values = {key: os.getenv(key, "").strip() for key in S3_KEYS}
     configured = [bool(value) for value in values.values()]
+    if os.getenv("GCS_BUCKET", "").strip() and any(configured):
+        raise StorageConfigurationError(
+            "Выберите одно хранилище: задайте GCS_BUCKET или полный набор настроек S3."
+        )
     if any(configured) and not all(configured):
         raise StorageConfigurationError(
             "Для S3 нужно задать S3_ENDPOINT_URL, S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY."
@@ -55,10 +59,23 @@ def _s3_client(settings: dict[str, str]):
     )
 
 
+def _gcs_bucket_name() -> str:
+    return os.getenv("GCS_BUCKET", "").strip()
+
+
+def _gcs_bucket():
+    from google.cloud import storage
+
+    return storage.Client().bucket(_gcs_bucket_name())
+
+
 def save_proof(data: bytes, content_type: str) -> tuple[str, str]:
     settings = _s3_settings()
     extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[content_type]
     key = f"proofs/{uuid.uuid4().hex}.{extension}"
+    if _gcs_bucket_name():
+        _gcs_bucket().blob(key).upload_from_string(data, content_type=content_type)
+        return "gcs", key
     if settings:
         _s3_client(settings).put_object(
             Bucket=settings["S3_BUCKET"],
@@ -89,6 +106,13 @@ def read_proof(storage_backend: str, key: str) -> tuple[bytes, str]:
             raise StorageConfigurationError("Настройки S3 недоступны.")
         obj = _s3_client(settings).get_object(Bucket=settings["S3_BUCKET"], Key=key)
         return obj["Body"].read(), obj.get("ContentType", "application/octet-stream")
+    if storage_backend == "gcs":
+        if not _gcs_bucket_name():
+            raise StorageConfigurationError("Настройки Google Cloud Storage недоступны.")
+        blob = _gcs_bucket().blob(key)
+        data = blob.download_as_bytes()
+        content_type = blob.content_type or "application/octet-stream"
+        return data, content_type
     if storage_backend == "local":
         root = UPLOAD_DIR.resolve()
         target = (root / key).resolve()

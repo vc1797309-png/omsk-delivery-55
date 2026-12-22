@@ -18,7 +18,7 @@ os.environ["OD_INIT_DB"] = "false"
 os.environ["OD_SEED_DEMO"] = "false"
 os.environ["OD_DEMO_ENABLED"] = "true"
 os.environ["STATIC_DIR"] = str(ARTIFACT_DIR / "public")
-for key in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+for key in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY", "GCS_BUCKET", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
     os.environ[key] = ""
 
 from app.database import Base, SessionLocal, engine
