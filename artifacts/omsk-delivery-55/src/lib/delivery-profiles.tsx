@@ -9,6 +9,8 @@ export const SERVICE_PROFILES: Record<DeliveryServiceProfile, {
   primary: string;
   image: string;
   imageAlt: string;
+  bottomImage: string;
+  bottomImageAlt: string;
   headline: string;
   description: string;
   cargoTypes: { value: string; label: string }[];
@@ -22,6 +24,8 @@ export const SERVICE_PROFILES: Record<DeliveryServiceProfile, {
     primary: '#047857',
     image: 'images/profile-farm.webp',
     imageAlt: 'Корма для животных и свежие продукты в многоразовом термобоксе',
+    bottomImage: 'images/feed-farm-bottom.webp',
+    bottomImageAlt: 'Открытая коробка с фермерскими овощами, сыром и натуральным кормом',
     headline: 'Свежие продукты — прямо к двери.',
     description: 'Корма, фермерские наборы и товары с контролем веса, бережной упаковкой и доставкой без контакта.',
     cargoTypes: [{ value: 'pet_food', label: 'Корм для животных' }, { value: 'farm_box', label: 'Фермерский набор' }],
@@ -35,6 +39,8 @@ export const SERVICE_PROFILES: Record<DeliveryServiceProfile, {
     primary: '#C2410C',
     image: 'images/profile-meals.webp',
     imageAlt: 'Готовые сбалансированные обеды в контейнерах и термосумке',
+    bottomImage: 'images/food-catering-bottom.webp',
+    bottomImageAlt: 'Полезные рационы в ланч-боксах и смузи в офисе',
     headline: 'Ваш рацион — точно к завтраку.',
     description: 'Привозим готовые рационы и обеды в выбранный утренний слот. Термосумки возвращаются в оборот.',
     cargoTypes: [{ value: 'meal', label: 'Рацион питания' }, { value: 'catering', label: 'Обед или кейтеринг' }],
@@ -48,6 +54,8 @@ export const SERVICE_PROFILES: Record<DeliveryServiceProfile, {
     primary: '#9F1239',
     image: 'images/profile-flowers.webp',
     imageAlt: 'Букет цветов в крафтовой упаковке с открыткой',
+    bottomImage: 'images/flowers-express-bottom.webp',
+    bottomImageAlt: 'Дизайнерский букет в аквабоксе у двери квартиры',
     headline: 'Тёплые слова — вовремя.',
     description: 'Бережно доставим букет и подарок по Омску за 60 минут. Добавьте пожелание и получите фото вручения.',
     cargoTypes: [{ value: 'flowers', label: 'Букет цветов' }, { value: 'gift', label: 'Подарок' }],
@@ -61,6 +69,8 @@ export const SERVICE_PROFILES: Record<DeliveryServiceProfile, {
     primary: '#92400E',
     image: 'images/profile-cargo.webp',
     imageAlt: 'Подготовленная к перевозке мебель и коробки у грузового автомобиля',
+    bottomImage: 'images/furniture-cargo-bottom.webp',
+    bottomImageAlt: 'Грузчики бережно заносят защищённую плёнкой мебель в дом',
     headline: 'Крупный груз — по понятному маршруту.',
     description: 'Рассчитываем массу, объём и загрузку Газели. Учтём этаж, ручной подъём и подготовим транспортную накладную.',
     cargoTypes: [{ value: 'furniture', label: 'Мебель' }, { value: 'appliance', label: 'Бытовая техника' }, { value: 'pallet', label: 'Сборный груз / паллета' }],
